@@ -599,7 +599,11 @@ def optimize_schedule(req: OptimizeRequest):
     tolerar = False
     _reglas_pedidas = R
     _extra_usado = 0
-    _extras = [0, 5, 10, 15] + ([-1] if R.modo_tolerante else [])
+    # v12.1: el último intento es SIEMPRE best-effort (slacks): si lo
+    # estricto no sale, se genera la parrilla igualmente marcando los
+    # vuelos bajo mínimo (el vuelo manda, PSM honesto) en vez de dejar
+    # al usuario sin nada con un «cuadrante no viable».
+    _extras = [0, 5, 10, 15, -1]
     for _extra in _extras:
         tolerar = (_extra == -1)
         with _R_LOCK:
@@ -832,10 +836,15 @@ def optimize_schedule(req: OptimizeRequest):
 
         # Workload optimization objective
         carga_ag = [sum(x[ai][vi] for vi in range(V)) for ai in range(A)]
-        for ai in range(A):
-            for aj in range(A):
-                if ai != aj and activos[ai]['_jornada'] > activos[aj]['_jornada'] + R.proporcionalidad_umbral:
-                    model.Add(carga_ag[ai] >= carga_ag[aj])
+        # v12.1: la proporcionalidad dura solo en los intentos estrictos —
+        # en el best-effort final se suelta (con agentes de jornada larga
+        # sin vuelos posibles congelaba el modelo entero: carga 0 >= carga
+        # de los cortos, que SÍ son imprescindibles en la punta del día)
+        if not tolerar:
+            for ai in range(A):
+                for aj in range(A):
+                    if ai != aj and activos[ai]['_jornada'] > activos[aj]['_jornada'] + R.proporcionalidad_umbral:
+                        model.Add(carga_ag[ai] >= carga_ag[aj])
 
         # Objective functions based on Mode
         # v8.8: cobertura no cubierta penaliza 100k en TODOS los modos (por
@@ -1309,6 +1318,14 @@ def optimize_schedule(req: OptimizeRequest):
             })
         resumen_embarques.sort(key=lambda r: (-r['embarques'], -r['jornada']))
         _texto_informe = stdout_capture.getvalue()
+        if tolerante_usado and vuelos_bajo_minimo:
+            _cods = ' · '.join(
+                f"{_vuelos_por_id[v]['codigo']} {_vuelos_por_id[v]['destino']}"
+                for v in vuelos_bajo_minimo[:6])
+            _texto_informe = ("⚠️ AVISO DEL MOTOR: con los parámetros estrictos no había cuadrante viable; "
+                              "parrilla BEST-EFFORT con " + str(len(vuelos_bajo_minimo)) + " vuelo(s) BAJO MÍNIMO "
+                              "(" + _cods + ('…' if len(vuelos_bajo_minimo) > 6 else '') + "). "
+                              "Revisa la sección TOLERANCIAS y la dotación de esos vuelos.\n" + _texto_informe)
         if _extra_usado > 0:
             _texto_informe = ("⚠️ ADVERTENCIA DE TOLERANCIA: no fue posible con las tolerancias marcadas.\n"
                               f"Se han estirado +{_extra_usado} min (límite máximo 15). Revisa la sección TOLERANCIAS.\n"
@@ -1333,12 +1350,30 @@ def optimize_schedule(req: OptimizeRequest):
             "report_text": _texto_informe
         }
     else:
+        # v12.1: DIAGNÓSTICO de inviabilidad — en vez del aviso genérico, se
+        # calcula qué vuelos no llegan a su cuota de agentes incluso a la
+        # más laxa (solo ventanas de turno; sin solapes ni descansos).
+        # Típico: el último vuelo de la noche pide 2 agentes y solo 1 puede
+        # quedarse hasta su STD. También delata una STD mal leída del papel.
+        _diag = []
+        for v in VUELOS:
+            _req = R.agentes_min_pax_bajo if v['pax_unico_ok'] else v['agentes_req']
+            _pueden = [ag for ag in activos
+                       if ag['_t_ini'] + R.preparacion_entrada - R.tol_entrada <= v['emb_inicio']
+                       and v['std_min'] <= ag['_t_fin'] + R.tol_salida - R.margen_salida]
+            if len(_pueden) < _req:
+                _diag.append(f"L{v['num']} {v['destino']} {v['codigo']} (STD {v['std']}): "
+                             f"{len(_pueden)}/{_req} agentes pueden")
+        _msg = ("No se pudo encontrar un cuadrante viable, incluso estirando las tolerancias hasta +15 min. "
+                "Revisa dotación, separaciones, descansos"
+                + (" y las ASIGNACIONES MANUALES pedidas." if req.asignaciones_forzadas else "."))
+        if _diag:
+            _msg += " Sin dotación posible: " + "; ".join(_diag[:4]) + (
+                f" (y {len(_diag) - 4} más)." if len(_diag) > 4 else ".")
         return {
             "success": False,
             "status": "INFEASIBLE",
-            "message": ("No se pudo encontrar un cuadrante viable, incluso estirando las tolerancias hasta +15 min. "
-                        "Revisa dotación, separaciones, descansos"
-                        + (" y las ASIGNACIONES MANUALES pedidas." if req.asignaciones_forzadas else ".")),
+            "message": _msg,
             "reglas_aplicadas": R.model_dump()
         }
 
