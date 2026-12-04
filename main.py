@@ -2151,7 +2151,7 @@ async def extract_data(
             "  \"pax\": 189\n"
             "}\n"
             "- ¡¡¡EXTRACCIÓN DE PASAJEROS (pax)!!!: Busca en la tabla de vuelos la columna titulada 'WEBS' (que representa la cantidad aproximada de pasajeros facturados) y extrae obligatoriamente ese número como entero en el campo 'pax' (ej: si la columna 'WEBS' dice '189', extrae el número entero 189). Si la columna está vacía, no la encuentras o es ilegible, devuelve null y no inventes ningún valor.\n"
-            "- ¡¡¡MUY IMPORTANTE PARA LA HORA DEL VUELO (std)!!!: Extrae estrictamente de la columna o celda 'STD' (ej: '5:45' -> '05:45'). ¡NUNCA extraigas la hora de la columna 'APERTU' (ej: '2:45') ni 'CIERRE' (ej: '5:05') como 'std' del vuelo! Si la columna 'APERTU' dice '2:45' y 'STD' dice '5:45', el std que debes extraer es '05:45'.\n"
+            "- ¡¡¡MUY IMPORTANTE PARA LA HORA DEL VUELO (std)!!!: Extrae estrictamente de la columna o celda 'STD' (ej: '5:45' -> '05:45'). ¡NUNCA extraigas la hora de las columnas 'APERTU'/'OPEN'/'OP', 'CIERRE'/'CLSD'/'CL'/'CP'/'CLOSED'/'CLOSE' ni 'PRE-Q' como 'std' del vuelo! El formato nuevo de la parrilla de vuelos es: DESTINO, VUELO, OPEN, CLSD, EMBARQUE, PRE-Q, STD, WEBS, BAGS (ej: OPEN 3:00, CLSD 5:00, PRE-Q 5:10, STD 6:00 -> el std es '06:00'). Si la columna 'OPEN' dice '2:45' y 'STD' dice '5:45', el std que debes extraer es '05:45'.\n"
             "- ¡¡¡REGLA PARA PÁGINAS DE CONTINUACIÓN (SIN CABECERAS) (ej: filas 41 a 80)!!!:\n"
             "  * Si la imagen cargada empieza directamente con números de fila como 41 o superiores y carece de cabecera impresa arriba, las columnas siguen exactamente la misma estructura de la página 1:\n"
             "    - Columna 1: Número de fila (ej: 41)\n"

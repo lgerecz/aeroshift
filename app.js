@@ -3161,22 +3161,23 @@ function renderDetectedFlights() {
     try {
       const normalizedStd = String(stdStr || '').trim();
       if (!/^\d{2}:\d{2}$/.test(normalizedStd)) {
-        return { apertu: '?', emb: '?', std: '?' };
+        return { op: '?', cp: '?', preq: '?', std: '?' };
       }
       const [sh, sm] = normalizedStd.split(':').map(Number);
       if (sh > 23 || sm > 59) {
-        return { apertu: '?', emb: '?', std: '?' };
+        return { op: '?', cp: '?', preq: '?', std: '?' };
       }
       let stdMins = sh * 60 + sm;
       
-      // v11.2: esta columna pasa a ser el CIERRE = STD − 60 (antes mostraba
-      // el inicio del embarque, STD − 40). El STD es el que manda.
-      let embMins = stdMins - 60;
-      if (embMins < 0) embMins += 1440;
+      // v12.0: CP = STD−60 (cierre) y PRE-Q = STD−50 (pre-queue).
+      let cpMins = stdMins - 60;
+      if (cpMins < 0) cpMins += 1440;
+      let preqMins = stdMins - 50;
+      if (preqMins < 0) preqMins += 1440;
       
-      // Aperture time (APERTU) is 3 hours (180 minutes) before STD
-      let apertuMins = stdMins - 180;
-      if (apertuMins < 0) apertuMins += 1440;
+      // OP (apertura de mostrador) es 3 horas antes de STD
+      let opMins = stdMins - 180;
+      if (opMins < 0) opMins += 1440;
       
       const formatMins = (m) => {
         const h = Math.floor(m / 60);
@@ -3185,12 +3186,13 @@ function renderDetectedFlights() {
       };
       
       return {
-        apertu: formatMins(apertuMins),
-        emb: formatMins(embMins),
+        op: formatMins(opMins),
+        cp: formatMins(cpMins),
+        preq: formatMins(preqMins),
         std: normalizedStd
       };
     } catch(e) {
-      return { apertu: '?', emb: '?', std: '?' };
+      return { op: '?', cp: '?', preq: '?', std: '?' };
     }
   };
 
@@ -3208,9 +3210,10 @@ function renderDetectedFlights() {
           <td style="padding: 8px 4px; color:#888;">${idx + 1}</td>
           <td style="padding: 8px 4px;"><input type="text" value="${escapeHtml(f.destination || '')}" id="edit_flight_dest_${f.id}" style="width: 100%; padding: 4px 6px; border: 1px solid var(--primary); border-radius: 4px; background: #000; color: #fff; font-family: inherit; font-size:12px; text-transform: uppercase;"></td>
           <td style="padding: 8px 4px;"><input type="text" value="${escapeHtml(f.number || '')}" id="edit_flight_number_${f.id}" style="width: 100%; padding: 4px 6px; border: 1px solid var(--primary); border-radius: 4px; background: #000; color: #fff; font-family: inherit; font-size:12px; text-transform: uppercase;"></td>
-          <td style="padding: 8px 4px; color: var(--text-muted); font-size: 11px;">${times.apertu}</td>
+          <td style="padding: 8px 4px; color: var(--text-muted); font-size: 11px;">${times.op}</td>
+          <td style="padding: 8px 4px; color: var(--text-muted); font-size: 11px;">${times.cp}</td>
           <td style="padding: 8px 4px;"><input type="text" value="${escapeHtml(f.agents || '')}" id="edit_flight_agents_${f.id}" style="width: 100%; padding: 4px 6px; border: 1px solid var(--primary); border-radius: 4px; background: #000; color: #fff; font-family: inherit; font-size:12px; text-transform: uppercase;"></td>
-          <td style="padding: 8px 4px; color: var(--text-muted); font-size: 11px;">${times.emb}</td>
+          <td style="padding: 8px 4px; color: var(--text-muted); font-size: 11px;">${times.preq}</td>
           <td style="padding: 8px 4px;"><input type="time" value="${f.time || ''}" id="edit_flight_time_${f.id}" style="width: 100%; padding: 4px 6px; border: 1px solid var(--primary); border-radius: 4px; background: #000; color: #fff; font-family: inherit; font-size:12px;"></td>
           <td style="padding: 8px 4px;"><input type="number" value="${f.pax !== undefined && f.pax !== null && f.pax !== '' ? f.pax : ''}" id="edit_flight_pax_${f.id}" min="10" max="300" style="width: 100%; padding: 4px 6px; border: 1px solid var(--primary); border-radius: 4px; background: #000; color: #fff; font-family: inherit; font-size:12px;" placeholder="—"></td>
           <td style="padding: 8px 4px; text-align: center;">
@@ -3242,9 +3245,10 @@ function renderDetectedFlights() {
           <td style="padding: 10px 4px; color: #9ca3b4; font-weight: bold;">${idx + 1}</td>
           <td style="padding: 10px 4px; color: #9ca3b4; font-weight: bold;">${destinationDisplay}</td>
           <td style="padding: 10px 4px;">${numberDisplay}</td>
-          <td style="padding: 10px 4px; color: ${timeIsMissing ? '#ef4444' : '#9ca3b4'};">${times.apertu}</td>
+          <td style="padding: 10px 4px; color: ${timeIsMissing ? '#ef4444' : '#9ca3b4'};">${times.op}</td>
+          <td style="padding: 10px 4px; color: ${timeIsMissing ? '#ef4444' : '#9ca3b4'};">${times.cp}</td>
           <td style="padding: 10px 4px; color: #9ca3b4; font-style: italic;">${escapeHtml(f.agents || '')}</td>
-          <td style="padding: 10px 4px; color: ${timeIsMissing ? '#ef4444' : '#9ca3b4'};">${times.emb}</td>
+          <td style="padding: 10px 4px; color: ${timeIsMissing ? '#ef4444' : '#9ca3b4'};">${times.preq}</td>
           <td style="padding: 10px 4px; color: ${timeIsMissing ? '#ef4444' : '#ff9f00'}; font-weight: bold;">${times.std}</td>
           <td style="padding: 10px 4px; color: ${hasPax ? paxColor : '#ef4444'}; font-weight: ${hasPax ? paxWeight : 'bold'};">${paxDisplay}</td>
           <td style="padding: 10px 4px; text-align: center;">
