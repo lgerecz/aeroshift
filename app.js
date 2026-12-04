@@ -1067,10 +1067,10 @@ function ordenarEmbarques(texto, criterio) {
 }
 
 function filasParrillaVertical() {
-  // v11.1: CIERRE = STD − 60 (nueva regla de cierre de embarque). El inicio
-  // del embarque sigue siendo STD − 40 y el agente se va STD−70/−60 (margen
-  // 30 + tolerancia 10, anclado al primer embarque). El STD es el que manda.
-  const cierreCol = 60;
+  // v12.2: columnas como el cuadrante nuevo — OP = STD−180, CP = STD−60 y
+  // PRE-Q = STD−50. El inicio del embarque (STD−40) no se toca; el STD manda.
+  const cpCol = 60;
+  const preqCol = 50;
   const t2m = s => { const p = String(s || '').split(':').map(Number); return (p[0] || 0) * 60 + (p[1] || 0); };
   const m2t = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   const orden = getFlightsForDate().map(f => ({ f, std: t2m(f.time) })).sort((a, b) => a.std - b.std);
@@ -1079,14 +1079,15 @@ function filasParrillaVertical() {
     d.f.destination || '',
     d.f.number || '',
     m2t(d.std - 180),
+    m2t(d.std - cpCol),
     _agCell(d.f),
-    m2t(d.std - cierreCol),
+    m2t(d.std - preqCol),
     d.f.time || '',
     (d.f.pax === null || d.f.pax === undefined || d.f.pax === '') ? '' : Number(d.f.pax)
   ]);
   return {
-    cabecera: ['#', 'DESTINO', 'VUELO', 'APERTURA', 'AGENTES DEL EMBARQUE', 'CIERRE', 'STD', 'PAX'],
-    filas, resaltados: [], anchos: [5, 9, 8, 9, 34, 8, 7, 6], congelar: 'A2'
+    cabecera: ['#', 'DESTINO', 'VUELO', 'OP', 'CP', 'AGENTES DEL EMBARQUE', 'PRE-Q', 'STD', 'PAX'],
+    filas, resaltados: [], anchos: [5, 9, 8, 9, 9, 34, 8, 7, 6], congelar: 'A2'
   };
 }
 
@@ -1428,9 +1429,10 @@ function renderScheduleVertical() {
       <th class="pv-num">#</th>
       <th class="pv-dest">DESTINO</th>
       <th class="pv-vuelo">VUELO</th>
-      <th class="pv-hora">APERTURA</th>
+      <th class="pv-hora">OP</th>
+      <th class="pv-hora">CP</th>
       <th class="pv-agentes">AGENTES DEL EMBARQUE</th>
-      <th class="pv-hora">CIERRE</th>
+      <th class="pv-hora">PRE-Q</th>
       <th class="pv-hora">STD</th>
       <th class="pv-pax">PAX</th>
     </tr>`;
@@ -1440,7 +1442,7 @@ function renderScheduleVertical() {
     const hayVuelos = getFlightsForDate().length > 0;
     tbody.innerHTML = `
       <tr>
-        <td colspan="7" class="pv-vacio">
+        <td colspan="9" class="pv-vacio">
           <p>${hayVuelos ? 'Sin vuelos en este turno' : 'Sin vuelos para este día'}</p>
           <small>${hayVuelos ? 'Prueba con otro turno (Todos / Mañana / Tarde / Noche)' : 'Sube la parrilla de vuelos y genera para ver los agentes asignados'}</small>
         </td>
@@ -1448,11 +1450,12 @@ function renderScheduleVertical() {
     return;
   }
 
-  // v11.3: CIERRE en PANTALLA = STD − 60 (igual que el Excel de la vertical
-  // desde la 11.1). El inicio del embarque (STD−40) sigue intacto en Gantt e
-  // informe; el STD es el que manda.
-  const cierreMin = 60;
-  const APERTURA_MIN = 180;              // apertura de mostrador: STD−3 h (como el cuadrante impreso)
+  // v12.2: columnas como el cuadrante nuevo — OP = STD−180, CP = STD−60 y
+  // PRE-Q = STD−50. El inicio del embarque (STD−40) sigue intacto en Gantt
+  // e informe; el STD es el que manda.
+  const CP_MIN = 60;
+  const OP_MIN = 180;
+  const PREQ_MIN = 50;
   const t2m = s => { const p = String(s || '').split(':').map(Number); return (p[0] || 0) * 60 + (p[1] || 0); };
   const m2t = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
@@ -1477,9 +1480,10 @@ function renderScheduleVertical() {
         <td class="pv-num">${idx + 1}</td>
         <td class="pv-dest">${escapeHtml(f.destination || '')}</td>
         <td class="pv-vuelo${esFR ? '' : ' pv-vuelo-ext'}">${escapeHtml(f.number || '')}</td>
-        <td class="pv-hora">${m2t(std - APERTURA_MIN)}</td>
+        <td class="pv-hora">${m2t(std - OP_MIN)}</td>
+        <td class="pv-hora">${m2t(std - CP_MIN)}</td>
         <td class="pv-agentes">${agentes}</td>
-        <td class="pv-hora">${m2t(std - cierreMin)}</td>
+        <td class="pv-hora">${m2t(std - PREQ_MIN)}</td>
         <td class="pv-hora">${escapeHtml(f.time || '')}</td>
         <td class="pv-pax">${f.pax === null || f.pax === undefined || f.pax === '' ? '—' : Number(f.pax)}</td>
       </tr>`;

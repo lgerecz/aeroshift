@@ -959,7 +959,7 @@ def optimize_schedule(req: OptimizeRequest):
             # SALIDA 2 — PARRILLA
             # ─────────────────────────────────────────────────────────────
             print("\n"+"═"*78); print(f"PARRILLA DE EMBARQUES  [{MODO}]"); print("═"*78)
-            print(f"{'Nº':<4}{'DEST':<5}{'VUELO':<10}{'APERTU':<8}{'AGENTES':<30}{'EMB':<7}{'STD':<6}{'PAX'}"); print("─"*78)
+            print(f"{'Nº':<4}{'DEST':<5}{'VUELO':<10}{'OP':<8}{'CP':<7}{'AGENTES':<30}{'PRE-Q':<7}{'STD':<6}{'PAX'}"); print("─"*86)
             for v in VUELOS_ORD:
                 ags = asign[vkey(v)]
                 noms = [a['nombre'] for a in ags]
@@ -973,7 +973,7 @@ def optimize_schedule(req: OptimizeRequest):
                     ag_s = f"{noms[0]} / {noms[1]}"
                 else:
                     ag_s = f"{noms[0]} / {noms[1]} / {noms[2]}"
-                print(f"{v['num']:<4}{v['destino']:<5}{v['codigo']+suf:<10}{m2t(v['std_min']-180):<8}{ag_s+warn:<30}{m2t(v['emb_inicio']):<7}{v['std']:<6}{v['pax'] if v['pax'] is not None else ''}")
+                print(f"{v['num']:<4}{v['destino']:<5}{v['codigo']+suf:<10}{m2t(v['std_min']-180):<8}{m2t(v['std_min']-60):<7}{ag_s+warn:<30}{m2t(v['std_min']-50):<7}{v['std']:<6}{v['pax'] if v['pax'] is not None else ''}")
 
             # ─────────────────────────────────────────────────────────────
             # SALIDA 3 — TOLERANCIAS
