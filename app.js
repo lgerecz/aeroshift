@@ -358,9 +358,9 @@ function init() {
   }
 
   const NOTAS_MODO = {
-    '': 'PROPORCIONAL: A mayor cantidad de horas, mayor cantidad de embarques.<br>EQUILIBRADA: Compensará la cantidad de embarques.',
-    'PROPORCIONAL': 'PROPORCIONAL: A mayor cantidad de horas, mayor cantidad de embarques.',
-    'EQUILIBRADO': 'EQUILIBRADA: Compensará la cantidad de embarques.'
+    '': 'PROPORCIONAL: a mayor cantidad de horas, mayor cantidad de embarques.<br>EQUILIBRADA: distribución más equitativa de embarques.',
+    'PROPORCIONAL': 'PROPORCIONAL: a mayor cantidad de horas, mayor cantidad de embarques.',
+    'EQUILIBRADO': 'EQUILIBRADA: distribución más equitativa de embarques.'
   };
 
   function actualizarNotaModo() {
