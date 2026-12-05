@@ -249,7 +249,8 @@ function init() {
     regAgMin: 'agentes_min_pax_bajo',
     regDescDur: 'descanso_duracion',        regDescTol: 'descanso_tolerancia',
     regDescJor: 'descanso_jornada_min',
-    regCobDur: 'cobertura_duracion',        regCobJor: 'cobertura_tolerancia'
+    regCobDur: 'cobertura_duracion',        regCobJor: 'cobertura_tolerancia',
+    regCriterioOrden: 'criterio_orden',     regCriterioParejas: 'criterio_parejas'
   };
 
   function leerReglasDelModal() {
@@ -257,7 +258,9 @@ function init() {
     for (const [id, clave] of Object.entries(REGLAS_IDS)) {
       const el = document.getElementById(id);
       if (!el) continue;
-      reglas[clave] = el.type === 'checkbox' ? el.checked : Number(el.value);
+      const _raw = el.value;
+      reglas[clave] = el.type === 'checkbox' ? el.checked
+        : (_raw !== '' && !Number.isNaN(Number(_raw)) ? Number(_raw) : _raw);
     }
     const par = (deseadoId, tolId) => {
       const d = Number(document.getElementById(deseadoId)?.value);

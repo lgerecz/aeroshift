@@ -428,6 +428,11 @@ class ReglasConfig(BaseModel):
     cobertura_duracion: int = 15  # tiempo de traslado desde el STD
     cobertura_tolerancia: int = 5  # traslado que se puede perder (comprime el bloque)
     cobertura_jornada_min: int = 0  # cobertura para todo operativo si 0
+    # v12.5: criterios ELEGIBLES en el pop-up de parámetros (preferencias
+    # suaves: las reglas duras y la estrategia PROPORCIONAL/EQUILIBRADA
+    # siguen mandando; sirven para desempatar entre soluciones igual de buenas)
+    criterio_orden: str = 'libre'    # 'libre' | 'fifo' (primero en entrar, primero en embarcar) | 'justo' (los primeros vuelos para quien entra más tarde)
+    criterio_parejas: str = 'libre'  # 'libre' (mezcla según el día) | 'fijas' (parejas estables por hora de entrada)
     # Informes
     ventana_reporte_min: int = 55
 
@@ -599,6 +604,21 @@ def optimize_schedule(req: OptimizeRequest):
     tolerar = False
     _reglas_pedidas = R
     _extra_usado = 0
+    # v12.5: criterios elegibles (pop-up de parámetros). Preferencias suaves
+    # que desempatan entre soluciones igual de buenas para la estrategia.
+    _criterio_orden = R.criterio_orden if R.criterio_orden in ('fifo', 'justo') else 'libre'
+    _criterio_par = R.criterio_parejas if R.criterio_parejas == 'fijas' else 'libre'
+    _orden_entrada = sorted(range(A), key=lambda i: (activos[i]['_t_ini'], activos[i]['nombre']))
+    _rank_entrada = {ai: _r for _r, ai in enumerate(_orden_entrada)}
+    _coste_orden = {
+        'fifo': lambda ai: _rank_entrada[ai],
+        'justo': lambda ai: (A - 1 - _rank_entrada[ai]),
+    }.get(_criterio_orden)
+    _pen_orden = 1        # por escalón de orden: desempate puro, nunca altera la carga
+    _pen_par_fija = 120   # por pareja rota en un vuelo (bajo el veto de tolerancias 1000)
+    # v12.5: con criterios activos, el equilibrio se pondera x100 para que la
+    # estrategia SIGA mandando sobre las preferencias (con 'libre' todo queda igual)
+    _escala_diff = 100 if (_coste_orden or _criterio_par == 'fijas') else 1
     # v12.1: el último intento es SIEMPRE best-effort (slacks): si lo
     # estricto no sale, se genera la parrilla igualmente marcando los
     # vuelos bajo mínimo (el vuelo manda, PSM honesto) en vez de dejar
@@ -622,6 +642,22 @@ def optimize_schedule(req: OptimizeRequest):
         model = cp_model.CpModel()
         solver = cp_model.CpSolver()
         x = [[model.NewBoolVar(f'x_{a}_{v}') for v in range(V)] for a in range(A)]
+        # v12.5: términos de orden y de parejas de ESTE intento
+        _term_orden = 0
+        if _coste_orden:
+            _term_orden = _pen_orden * sum(_coste_orden(ai) * x[ai][vi]
+                                           for ai in range(A) for vi in range(V))
+        _term_par = 0
+        if _criterio_par == 'fijas':
+            _par_terms = []
+            for _pi in range(0, A - 1, 2):
+                _p, _q = _orden_entrada[_pi], _orden_entrada[_pi + 1]
+                for vi in range(V):
+                    _t = model.NewIntVar(0, 1, f'par_{_p}_{_q}_{vi}')
+                    model.Add(_t >= x[_p][vi] - x[_q][vi])
+                    model.Add(_t >= x[_q][vi] - x[_p][vi])
+                    _par_terms.append(_t)
+            _term_par = _pen_par_fija * sum(_par_terms)
         TOL_ENT, TOL_SAL = R.tol_entrada, R.tol_salida
         for _ag_f, _v_f in forzadas:
             model.Add(x[activos_idx[_ag_f['id']]][vi_por_id[_v_f['id']]] == 1)
@@ -861,7 +897,7 @@ def optimize_schedule(req: OptimizeRequest):
         # de agentes, que son muchos)
         _cob_pen = _pen_cob * sum(cob_slacks)
         if tolerar:
-            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _tol_par_pen)
+            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _tol_par_pen + _term_orden + _term_par)
         elif MODO == 'EQUILIBRADO':
             max_c = model.NewIntVar(0, V, 'mc')
             min_c = model.NewIntVar(0, V, 'nc')
@@ -869,9 +905,9 @@ def optimize_schedule(req: OptimizeRequest):
             model.AddMinEquality(min_c, carga_ag)
             diff = model.NewIntVar(0, V, 'd')
             model.Add(diff == max_c - min_c)
-            model.Minimize(diff + _cob_pen + _tol_par_pen)
+            model.Minimize(_escala_diff * diff + _cob_pen + _tol_par_pen + _term_orden + _term_par)
         elif MODO == 'PROPORCIONAL':
-            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _tol_par_pen)
+            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _tol_par_pen - _term_orden - _term_par)
 
         # Solve model
         solver.parameters.max_time_in_seconds = float(R.tiempo_limite_segundos)
@@ -957,7 +993,12 @@ def optimize_schedule(req: OptimizeRequest):
                     linea_persona(a)
             n_excluir_emb = sum(1 for a in AGENTES if a.get('excluir_embarque') and not a['excluir'])
             print(f"\n  Total nómina: {len(AGENTES)} · CSA embarcan: {len(activos)} · Cobertura: {n_excluir_emb} · Ausentes: {len(ausentes)} · Excluidos: {len(excluidos_hoy)}")
-            print(f"  Modo: {MODO}"); print("─"*72)
+            _modo_extra = ''
+            if _criterio_orden != 'libre':
+                _modo_extra += " · orden: " + ("FIFO (primero en entrar)" if _criterio_orden == 'fifo' else "justo a tiempo")
+            if _criterio_par == 'fijas':
+                _modo_extra += " · parejas: fijas por entrada"
+            print(f"  Modo: {MODO}{_modo_extra}"); print("─"*72)
 
             # ─────────────────────────────────────────────────────────────
             # SALIDA 2 — PARRILLA
