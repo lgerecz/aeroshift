@@ -667,24 +667,21 @@
             <option value="EQUILIBRADO">EQUILIBRADA</option>
           </select>
           <p class="reg-nota" id="regNotaModo">PROPORCIONAL: A mayor cantidad de horas, mayor cantidad de embarques.<br>EQUILIBRADA: Compensará la cantidad de embarques.</p>
-          <div class="reg-grid">
-            <div>
-              <label class="reg-lbl" for="regCriterioOrden">Orden de embarque</label>
-              <select id="regCriterioOrden" class="reg-select">
-                <option value="libre" selected>Libre (como ahora)</option>
-                <option value="fifo">FIFO: primero en entrar, primero</option>
-                <option value="justo">Justo a tiempo</option>
-              </select>
-            </div>
-            <div>
-              <label class="reg-lbl" for="regCriterioParejas">Formación de parejas</label>
-              <select id="regCriterioParejas" class="reg-select">
-                <option value="libre" selected>Múltiples (como ahora)</option>
-                <option value="fijas">Fijas por hora de entrada</option>
-              </select>
-            </div>
-          </div>
-          <p class="reg-mini" style="margin:6px 0px 12px 0px;">FIFO: los primeros que entran toman los primeros embarques · Justo a tiempo: los primeros vuelos para quien entra más tarde · Fijas: parejas estables por hora de entrada. Son preferencias: nunca rompen ventanas, descansos ni la estrategia.</p>
+          <div style="height:14px;"></div>
+          <label class="reg-lbl" for="regCriterioOrden">Orden de embarque</label>
+          <select id="regCriterioOrden" class="reg-select">
+            <option value="libre" selected>Libre</option>
+            <option value="fifo">FIFO</option>
+            <option value="justo">Justo a tiempo</option>
+          </select>
+          <p class="reg-mini" style="margin:6px 0px 0px 0px;">Libre: el motor decide.<br>FIFO: los primeros que entran toman los primeros embarques.<br>Justo a tiempo: los primeros vuelos para quien entra justo a tiempo de embarcar.</p>
+          <label class="reg-lbl" for="regCriterioParejas" style="margin-top:14px;">Formación de parejas</label>
+          <select id="regCriterioParejas" class="reg-select">
+            <option value="libre" selected>Múltiples</option>
+            <option value="fijas">Fijas</option>
+          </select>
+          <p class="reg-mini" style="margin:6px 0px 0px 0px;">Múltiples: mezcla según el día.<br>Fijas: parejas estables siempre que ambas estén disponibles.</p>
+          <p class="reg-mini" style="margin:8px 0px 12px 0px;">Son preferencias: nunca rompen ventanas, descansos ni la estrategia.</p>
         </div>
         <div class="reg-seccion">
           <div class="reg-titulo">🕐 Inicio y fin de turno</div>
