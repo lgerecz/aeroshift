@@ -433,6 +433,7 @@ class ReglasConfig(BaseModel):
     # siguen mandando; sirven para desempatar entre soluciones igual de buenas)
     criterio_orden: str = 'libre'    # 'libre' | 'fifo' (primero en entrar, primero en embarcar) | 'justo' (los primeros vuelos para quien entra más tarde)
     criterio_parejas: str = 'libre'  # 'libre' (mezcla según el día) | 'fijas' (parejas estables por hora de entrada)
+    agentes_autocheckin: int = 0  # v12.8: cuota ORIENTATIVA de agentes en auto check-in (OP→CP); 0 = sin cobertura
     # Informes
     ventana_reporte_min: int = 55
 
@@ -619,6 +620,12 @@ def optimize_schedule(req: OptimizeRequest):
     # v12.5: con criterios activos, el equilibrio se pondera x100 para que la
     # estrategia SIGA mandando sobre las preferencias (con 'libre' todo queda igual)
     _escala_diff = 100 if (_coste_orden or _criterio_par == 'fijas') else 1
+    # v12.8: ventana del auto check-in = primera OP (STD−180) → último CP (STD−60)
+    _ac_X = max(0, int(R.agentes_autocheckin))
+    _ac_pen = 10_000
+    _ac_op = min(v['std_min'] - 180 for v in VUELOS)
+    _ac_cl = max(v['std_min'] - 60 for v in VUELOS)
+    _ids_forzados = {a['id'] for a, _vf in forzadas}
     # v12.1: el último intento es SIEMPRE best-effort (slacks): si lo
     # estricto no sale, se genera la parrilla igualmente marcando los
     # vuelos bajo mínimo (el vuelo manda, PSM honesto) en vez de dejar
@@ -857,6 +864,33 @@ def optimize_schedule(req: OptimizeRequest):
             if len(_ais) > 1:
                 model.AddNoOverlap(_ais)
 
+        # v12.8: COBERTURA DE AUTO CHECK-IN (orientativa). Cuentan los
+        # excluidos del cuadrante y el motor añade los necesarios
+        # retirándolos de TODOS los embarques (y_ac). SOFT (pen 10k por
+        # agente que falta en cada punto): a primeras o últimas horas el
+        # número puede quedar por debajo y no bloquea nada.
+        y_ac = {}
+        _ac_slacks = []
+        if _ac_X > 0:
+            for ai, ag in enumerate(activos):
+                if ag['id'] in _ids_forzados or ag['_t_fin'] < _ac_op or ag['_t_ini'] > _ac_cl:
+                    continue
+                y_ac[ai] = model.NewBoolVar(f'ac_{ai}')
+                for vi in range(V):
+                    model.Add(x[ai][vi] == 0).OnlyEnforceIf(y_ac[ai])
+            _pre_ac = [a for a in AGENTES if a['excluir'] and not no_cuenta_descanso(a['rol'])]
+            _puntos = sorted({_ac_op, _ac_cl}
+                             | {a['_t_fin'] for a in _pre_ac if _ac_op < a['_t_fin'] < _ac_cl}
+                             | {activos[ai]['_t_fin'] for ai in y_ac if _ac_op < activos[ai]['_t_fin'] < _ac_cl})
+            for _p in _puntos:
+                _cnt = (sum(1 for a in _pre_ac if a['_t_ini'] <= _p <= a['_t_fin'])
+                        + sum(y_ac[ai] for ai in y_ac
+                              if activos[ai]['_t_ini'] <= _p <= activos[ai]['_t_fin']))
+                _sl = model.NewIntVar(0, _ac_X, f'acsl_{_p}')
+                model.Add(_cnt + _sl >= _ac_X)
+                _ac_slacks.append(_sl)
+        _ac_pen_total = _ac_pen * sum(_ac_slacks) if _ac_slacks else 0
+
         # v11.4: NO DOS TOLERANCIAS DE ENTRADA EN EL MISMO EMBARQUE — en cada
         # vuelo, como mucho UN agente puede entrar «con tolerancia» (su margen
         # de entrada cae DESPUÉS del inicio del embarque: entraría a STD−60 en
@@ -897,7 +931,7 @@ def optimize_schedule(req: OptimizeRequest):
         # de agentes, que son muchos)
         _cob_pen = _pen_cob * sum(cob_slacks)
         if tolerar:
-            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _tol_par_pen + _term_orden + _term_par)
+            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total)
         elif MODO == 'EQUILIBRADO':
             max_c = model.NewIntVar(0, V, 'mc')
             min_c = model.NewIntVar(0, V, 'nc')
@@ -905,9 +939,9 @@ def optimize_schedule(req: OptimizeRequest):
             model.AddMinEquality(min_c, carga_ag)
             diff = model.NewIntVar(0, V, 'd')
             model.Add(diff == max_c - min_c)
-            model.Minimize(_escala_diff * diff + _cob_pen + _tol_par_pen + _term_orden + _term_par)
+            model.Minimize(_escala_diff * diff + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total)
         elif MODO == 'PROPORCIONAL':
-            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _tol_par_pen - _term_orden - _term_par)
+            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _tol_par_pen - _term_orden - _term_par - _ac_pen_total)
 
         # Solve model
         solver.parameters.max_time_in_seconds = float(R.tiempo_limite_segundos)
@@ -927,6 +961,7 @@ def optimize_schedule(req: OptimizeRequest):
     
     if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         # 3. BUILD REVENUE & REPORT OUTPUTS (FROM COLAB OUTPUT SECTIONS)
+        _ac_elegidos = {activos[ai]['id'] for ai in y_ac if solver.Value(y_ac[ai]) == 1}
         asign = {vkey(v): [] for v in VUELOS}
         por_ag = {a['id']: [] for a in activos}
         for ag in AGENTES:
@@ -960,6 +995,8 @@ def optimize_schedule(req: OptimizeRequest):
                 b2 = f" / {a['bloque2']['inicio']}–{a['bloque2']['fin']}" if a['bloque2'] else ""
                 esp = f" [{'/'.join(a['espec'])}]" if a['espec'] and get_base_role(a['rol']) not in ROLES_OPERATIVOS else ""
                 nota = " ← COBERTURA" if a.get('excluir_embarque') else ""
+                if _ac_X > 0 and a['excluir'] and not es_ausente(a):
+                    nota += " ← AUTO CHECK-IN"
                 print(f"  {a['nombre']:<15} {a['inicio']}–{a['fin']}{b2:<20} {a['rol']}{esp}{nota}")
             secciones = [
                 ("TURNO MAÑANA · Roles Administrativos - Operativos",
@@ -998,6 +1035,10 @@ def optimize_schedule(req: OptimizeRequest):
                 _modo_extra += " · orden: " + ("FIFO (primero en entrar)" if _criterio_orden == 'fifo' else "justo a tiempo")
             if _criterio_par == 'fijas':
                 _modo_extra += " · parejas: fijas por entrada"
+            if _ac_X > 0:
+                _ac_total = len(_ac_elegidos) + sum(1 for a in AGENTES if a['excluir'] and not es_ausente(a))
+                _modo_extra += (f" · auto check-in: {_ac_total} agentes en mostrador"
+                                f" (orientativo {_ac_X}, ventana {m2t(_ac_op)}–{m2t(_ac_cl)})")
             print(f"  Modo: {MODO}{_modo_extra}"); print("─"*72)
 
             # ─────────────────────────────────────────────────────────────
@@ -1084,7 +1125,9 @@ def optimize_schedule(req: OptimizeRequest):
                 lbl = f"{n} embarque{'s' if n != 1 else ''}"
                 print(f"\n{lbl}:")
                 if n == 0:
-                    print(f"  {ndisp(ag)} ({hor_turno_completo(ag)}) — Sin asignación")
+                    _es_ac = ag['id'] in _ac_elegidos or (_ac_X > 0 and ag['excluir'] and not es_ausente(ag))
+                    _motivo = f" — AUTO CHECK-IN ({m2t(_ac_op)}–{m2t(_ac_cl)})" if _es_ac else " — Sin asignación"
+                    print(f"  {ndisp(ag)} ({hor_turno_completo(ag)}){_motivo}")
                 else:
                     print(f"  {ndisp(ag)} ({hor_turno_completo(ag)}), {comp_s}")
                     for v in vag:

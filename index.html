@@ -668,20 +668,33 @@
           </select>
           <p class="reg-nota" id="regNotaModo">PROPORCIONAL: a mayor cantidad de horas, mayor cantidad de embarques.<br>EQUILIBRADA: distribución más equitativa de embarques.</p>
           <div style="height:14px;"></div>
-          <label class="reg-label" for="regCriterioOrden">Orden de embarque</label>
-          <select id="regCriterioOrden" class="reg-select">
-            <option value="libre" selected>Libre</option>
-            <option value="fifo">FIFO</option>
-            <option value="justo">Justo a tiempo</option>
-          </select>
-          <p class="reg-nota" style="margin:6px 0px 0px 0px;">Libre: el motor decide.<br>FIFO: los primeros que entran toman los primeros embarques.<br>Justo a tiempo: vuelos para quien entra justo a embarcar.</p>
-          <label class="reg-label" for="regCriterioParejas" style="margin-top:14px;">Formación de parejas</label>
+          <label class="reg-label" for="regCriterioParejas">Formación de parejas</label>
           <select id="regCriterioParejas" class="reg-select">
             <option value="libre" selected>Múltiples</option>
             <option value="fijas">Fijas</option>
           </select>
           <p class="reg-nota" style="margin:6px 0px 0px 0px;">Múltiples: mezcla según el día.<br>Fijas: parejas estables siempre que ambas estén disponibles.</p>
-          <p class="reg-mini" style="margin:8px 0px 12px 0px;">Son preferencias: nunca rompen ventanas, descansos ni la estrategia.</p>
+          <label class="reg-label" for="regCriterioOrden" style="margin-top:14px;">Orden de embarque</label>
+          <select id="regCriterioOrden" class="reg-select">
+            <option value="libre" selected>Libre</option>
+            <option value="fifo">FIFO</option>
+            <option value="justo">Justo a tiempo</option>
+          </select>
+          <p class="reg-nota" style="margin:6px 0px 12px 0px;">Libre: el motor decide.<br>FIFO: los primeros que entran toman los primeros embarques.<br>Justo a tiempo: vuelos para quien entra justo a embarcar.</p>
+        </div>
+        <div class="reg-seccion">
+          <div class="reg-titulo">🛄 Cobertura de Auto Check-In</div>
+          <label class="reg-label" for="regAcAg">Agentes en mostrador (orientativo)</label>
+          <select id="regAcAg" class="reg-select">
+            <option value="0" selected>0 · sin cobertura</option>
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+            <option value="6">6</option>
+          </select>
+          <p class="reg-nota" style="margin:6px 0px 0px 0px;">El motor mantiene este mínimo de agentes en auto check-in desde la primera apertura (OP) hasta el último cierre (CP) de la parrilla. Cuentan los excluidos en el cuadrante de turnos y el motor añade los necesarios retirándolos de los embarques. Es orientativo: a primeras o últimas horas puede haber menos personal disponible.</p>
         </div>
         <div class="reg-seccion">
           <div class="reg-titulo">🕐 Inicio y fin de turno</div>
@@ -854,6 +867,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=116"></script>
+  <script src="app.js?v=117"></script>
 </body>
 </html>

@@ -250,7 +250,8 @@ function init() {
     regDescDur: 'descanso_duracion',        regDescTol: 'descanso_tolerancia',
     regDescJor: 'descanso_jornada_min',
     regCobDur: 'cobertura_duracion',        regCobJor: 'cobertura_tolerancia',
-    regCriterioOrden: 'criterio_orden',     regCriterioParejas: 'criterio_parejas'
+    regCriterioOrden: 'criterio_orden',     regCriterioParejas: 'criterio_parejas',
+    regAcAg: 'agentes_autocheckin'
   };
 
   function leerReglasDelModal() {
