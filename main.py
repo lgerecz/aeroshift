@@ -727,23 +727,21 @@ def optimize_schedule(req: OptimizeRequest):
                 model.AddNoOverlap([brk_iv] + flight_iv_dict[ai])
 
         # Constraint: Department Coverage (TKT, LL, OPS)
-        # v8.11: el descanso del OPERATIVO son 40 min internos (no embarca:
-        # ida a la sala, comer, vuelta — fuera del modal a propósito). El que
-        # cubre añade su traslado (Cobertura: traslado − tolerancia) en los
-        # bordes con vuelo propio. Los partidos solo cubren dentro de sus
-        # bloques. La cobertura tiene PRIORIDAD sobre los embarques (v8.8)
-        # salvo que no haya agente para embarcar (slack 100k < 1e6 vuelos).
+        # v12.4 (regla de negocio): la cobertura existe para CUBRIR EL DESCANSO
+        # de los titulares TKT/LL/OPS. El descanso del titular son 40 min
+        # internos (v8.11) y ahora se MODELA: el solver lo coloca donde al
+        # cobridor le venga bien y el cobridor solo queda bloqueado durante
+        # ese hueco (traslado incluido). Mientras el titular está en su
+        # puesto, el cobridor embarca con normalidad — se elimina el castigo
+        # v8.13 a todos los vuelos de la ventana (ya no se reserva media
+        # jornada al cobridor). Los partidos solo cubren dentro de sus
+        # bloques y la válvula de escape 100k se mantiene (v8.8).
         _cob_slot = 40
         _cob_tr = max(0, R.cobertura_duracion - R.cobertura_tolerancia)
         _cob_jor = R.cobertura_jornada_min if R.cobertura_jornada_min > 0 else R.descanso_jornada_min
         _pen_cob = 100_000
         cob_slacks = []
-        # v8.13: los vuelos que pisan la ventana de cobertura de un agente
-        # del pool cuestan CARO en el objetivo → el solver los reparte antes
-        # al resto de agentes y solo se los queda si nadie más puede volarlos
-        # (así la cobertura de puestos nunca se descuida por comodidad).
-        _pen_win = 1000
-        cob_win = []
+        _cob_cover_ivs = {}  # v12.4: huecos de cobertura por cobridor (anti solape)
         cov_fly_iv = {}
         for op_idx, op_ag in enumerate(AGENTES):
             base_operational_role = get_base_role(op_ag['rol'])
@@ -759,6 +757,9 @@ def optimize_schedule(req: OptimizeRequest):
             op_fin = op_ag['_t_fin']
             if op_fin - op_mid < _cob_slot:
                 continue
+            # v12.4: el descanso del titular (40 min internos) lo coloca el
+            # solver dentro de su 2ª media jornada; el cobridor cubrirá ESE hueco
+            op_brk_s = model.NewIntVar(op_mid, op_fin - _cob_slot, f'opbs_{op_ag["nombre"]}_{op_idx}')
         
             can_cover = []
             for cov_ag in cobertura_pool:
@@ -774,6 +775,8 @@ def optimize_schedule(req: OptimizeRequest):
                 is_cov = model.NewBoolVar(f'cov_{cov_ag["nombre"]}_{op_idx}')
                 cov_s = model.NewIntVar(cov_from, cov_to - _cob_slot, f'cs_{cov_ag["nombre"]}_{op_idx}')
                 cov_e = model.NewIntVar(cov_from + _cob_slot, cov_to, f'ce_{cov_ag["nombre"]}_{op_idx}')
+                # v12.4: el hueco de cobertura ES el descanso del titular
+                model.Add(cov_s == op_brk_s).OnlyEnforceIf(is_cov)
                 cov_iv = model.NewOptionalIntervalVar(cov_s, _cob_slot, cov_e, is_cov, f'civ_{cov_ag["nombre"]}_{op_idx}')
             
                 no_ov = [cov_iv]
@@ -793,13 +796,10 @@ def optimize_schedule(req: OptimizeRequest):
                     no_ov += cov_fly_iv[ai]
                     if ai in break_iv_dict:
                         no_ov.append(break_iv_dict[ai])
-                    # v8.13: penaliza sus vuelos dentro de ESTA ventana de
-                    # cobertura (vuelo sigue en vuelo tras el traslado, o
-                    # embarque antes del traslado) → empuja a repartirlos
-                    # al resto de agentes antes de cargarle a él
-                    for vi, v in enumerate(VUELOS):
-                        if v['std_min'] + _cob_tr > cov_from and v['emb_inicio'] - _cob_tr < cov_to:
-                            cob_win.append(x[ai][vi])
+                    # v12.4: registro global (un cobridor no cubre dos
+                    # puestos a la vez; sus vuelos ya chocan con el hueco
+                    # vía el NoOverlap de arriba, traslado incluido)
+                    _cob_cover_ivs.setdefault(ai, []).append(cov_iv)
                     # v8.10: los partidos solo cubren DENTRO de sus bloques (su
                     # pausa entre tramos no es tiempo de cobertura, igual que
                     # en el informe) ni los mixtos durante su bloque TKT
@@ -815,6 +815,11 @@ def optimize_schedule(req: OptimizeRequest):
                 _csl = model.NewBoolVar(f'covsl_{op_idx}')
                 model.Add(sum(can_cover) + _csl >= 1)
                 cob_slacks.append(_csl)
+
+        # v12.4: los huecos de cobertura de UN MISMO cobridor no se solapan
+        for _ais in _cob_cover_ivs.values():
+            if len(_ais) > 1:
+                model.AddNoOverlap(_ais)
 
         # v11.4: NO DOS TOLERANCIAS DE ENTRADA EN EL MISMO EMBARQUE — en cada
         # vuelo, como mucho UN agente puede entrar «con tolerancia» (su margen
@@ -855,9 +860,8 @@ def optimize_schedule(req: OptimizeRequest):
         # hay más remedio, se asignan — pero el solver AGOTA antes el resto
         # de agentes, que son muchos)
         _cob_pen = _pen_cob * sum(cob_slacks)
-        _cob_win_pen = _pen_win * sum(cob_win)
         if tolerar:
-            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _cob_win_pen + _tol_par_pen)
+            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _tol_par_pen)
         elif MODO == 'EQUILIBRADO':
             max_c = model.NewIntVar(0, V, 'mc')
             min_c = model.NewIntVar(0, V, 'nc')
@@ -865,9 +869,9 @@ def optimize_schedule(req: OptimizeRequest):
             model.AddMinEquality(min_c, carga_ag)
             diff = model.NewIntVar(0, V, 'd')
             model.Add(diff == max_c - min_c)
-            model.Minimize(diff + _cob_pen + _cob_win_pen + _tol_par_pen)
+            model.Minimize(diff + _cob_pen + _tol_par_pen)
         elif MODO == 'PROPORCIONAL':
-            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _cob_win_pen - _tol_par_pen)
+            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _tol_par_pen)
 
         # Solve model
         solver.parameters.max_time_in_seconds = float(R.tiempo_limite_segundos)
