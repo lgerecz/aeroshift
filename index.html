@@ -694,33 +694,33 @@
             <option value="5">5</option>
             <option value="6">6</option>
           </select>
-          <p class="reg-nota" style="margin:6px 0px 0px 0px;">El motor mantiene este mínimo de agentes en auto check-in desde la primera apertura (OP) hasta el último cierre (CP) de la parrilla. Cuentan los excluidos en el cuadrante de turnos y el motor añade los necesarios retirándolos de los embarques. Es orientativo: a primeras o últimas horas puede haber menos personal disponible.</p>
+          <p class="reg-nota" style="margin:6px 0px 0px 0px;">Es orientativo: según personal disponible durante el día.</p>
         </div>
         <div class="reg-seccion">
           <div class="reg-titulo">🕐 Inicio y fin de turno</div>
-          <p class="reg-nota" style="margin:0 0 12px;">Tiempo óptimo de desplazamiento antes y después de embarque.</p>
+          <p class="reg-nota" style="margin:0 0 12px;">Tiempo óptimo en minutos de desplazamiento antes del primer embarque y fin de turno.</p>
           <div class="reg-grid">
             <div>
-              <label class="reg-lbl" for="regPrepEnt">Margen de entrada</label>
+              <label class="reg-lbl" for="regPrepEnt">Desplazamiento inicio embarque</label>
               <select id="regPrepEnt" class="reg-select"><option>20</option><option>25</option><option selected>30</option></select>
             </div>
             <div>
-              <label class="reg-lbl" for="regTolEnt">Tolerancia entrada</label>
+              <label class="reg-lbl" for="regTolEnt">Tolerancia desplazamiento</label>
               <select id="regTolEnt" class="reg-select"><option>0</option><option>5</option><option selected>10</option></select>
             </div>
           </div>
-          <p class="reg-mini" style="margin:6px 0px 12px 0px;">Tiempo antes del primer embarque. Tiempo mínimo, incluida tolerancia, 20 minutos.</p>
+          <p class="reg-mini" style="margin:6px 0px 12px 0px;">Desplazamiento inicio embarque: tiempo para ir a embarcar.<br>Tolerancia desplazamiento: tiempo de posible reducción.<br>*Tiempo mínimo de desplazamiento: 20 minutos.</p>
           <div class="reg-grid">
             <div>
-              <label class="reg-lbl" for="regMgSal">Margen de salida</label>
+              <label class="reg-lbl" for="regMgSal">Desplazamiento fin de turno</label>
               <select id="regMgSal" class="reg-select"><option>10</option><option selected>15</option><option>20</option></select>
             </div>
             <div>
-              <label class="reg-lbl" for="regTolSal">Tolerancia salida</label>
+              <label class="reg-lbl" for="regTolSal">Tolerancia desplazamiento</label>
               <select id="regTolSal" class="reg-select"><option>0</option><option selected>5</option><option>10</option></select>
             </div>
           </div>
-          <p class="reg-mini">Tiempo después del último embarque. Tiempo mínimo, incluida tolerancia, 10 minutos.</p>
+          <p class="reg-mini">Desplazamiento fin turno: tiempo para salir de turno.<br>Tolerancia desplazamiento: tiempo de posible reducción.<br>*Tiempo mínimo de desplazamiento: 10 minutos.</p>
         </div>
         <div class="reg-seccion">
           <div class="reg-titulo">↔️ Separación entre embarques · Misma zona</div>
