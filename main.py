@@ -1126,7 +1126,7 @@ def optimize_schedule(req: OptimizeRequest):
                 print(f"\n{lbl}:")
                 if n == 0:
                     _es_ac = ag['id'] in _ac_elegidos or (_ac_X > 0 and ag['excluir'] and not es_ausente(ag))
-                    _motivo = f" — AUTO CHECK-IN ({m2t(_ac_op)}–{m2t(_ac_cl)})" if _es_ac else " — Sin asignación"
+                    _motivo = " — AUTO CHECK-IN" if _es_ac else " — Sin asignación"
                     print(f"  {ndisp(ag)} ({hor_turno_completo(ag)}){_motivo}")
                 else:
                     print(f"  {ndisp(ag)} ({hor_turno_completo(ag)}), {comp_s}")
