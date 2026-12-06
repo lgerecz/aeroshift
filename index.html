@@ -726,7 +726,7 @@
           <div class="reg-titulo">↔️ Separación entre embarques · Misma zona</div>
           <div class="reg-grid">
             <div>
-              <label class="reg-lbl" for="regGapMZDeseado">Tiempo deseado</label>
+              <label class="reg-lbl" for="regGapMZDeseado">Tiempo óptimo</label>
               <input type="number" id="regGapMZDeseado" value="60" step="5" min="55" max="240">
             </div>
             <div>
@@ -734,13 +734,13 @@
               <select id="regGapMZTol" class="reg-select"><option>0</option><option selected>5</option><option>10</option></select>
             </div>
           </div>
-          <p class="reg-mini">Tiempo entre embarques de la misma zona, incluida tolerancia, mínimo 55 minutos.</p>
+          <p class="reg-mini">Tiempo óptimo: minutos entre embarques de la misma zona.<br>Tolerancia: tiempo de posible reducción.<br>*Tiempo mínimo: 55 minutos.</p>
         </div>
         <div class="reg-seccion">
           <div class="reg-titulo">↔️ Separación entre embarques · Distinta zona</div>
           <div class="reg-grid">
             <div>
-              <label class="reg-lbl" for="regGapDZDeseado">Tiempo deseado</label>
+              <label class="reg-lbl" for="regGapDZDeseado">Tiempo óptimo</label>
               <input type="number" id="regGapDZDeseado" value="75" step="5" min="70" max="240">
             </div>
             <div>
@@ -748,7 +748,7 @@
               <select id="regGapDZTol" class="reg-select"><option>0</option><option selected>5</option><option>10</option></select>
             </div>
           </div>
-          <p class="reg-mini">Tiempo entre embarques de distinta zona, incluida tolerancia, mínimo 70 minutos.</p>
+          <p class="reg-mini">Tiempo óptimo: minutos entre embarques de distinta zona.<br>Tolerancia: tiempo de posible reducción.<br>*Tiempo mínimo: 70 minutos.</p>
         </div>
         <div class="reg-seccion">
           <div class="reg-titulo">👥 Dotación por vuelo</div>
@@ -758,30 +758,32 @@
               <input type="number" id="regAgVuelo" value="2" min="1" max="9">
             </div>
             <div>
-              <label class="reg-check" style="margin-top:30px;"><input type="checkbox" id="regAgSiempre" onchange="actualizarAgSiempre()"> Siempre</label>
+              <label class="reg-check" style="margin-top:30px;"><input type="checkbox" id="regAgSiempre" onchange="actualizarAgSiempre()" checked> Siempre</label>
             </div>
             <div id="regAgMinWrap">
-              <label class="reg-lbl" for="regAgMin">Agentes si pax ≤ umbral</label>
+              <label class="reg-lbl" for="regAgMin">Agentes por vuelo</label>
               <input type="number" id="regAgMin" value="1" min="1" max="9">
             </div>
             <div id="regPaxUmbralWrap">
-              <label class="reg-lbl" for="regPaxUmbral">Umbral pax agente único</label>
+              <label class="reg-lbl" for="regPaxUmbral">…si el avión tiene menos de:</label>
               <input type="number" id="regPaxUmbral" value="100" step="5" min="5" max="999">
             </div>
           </div>
-          <p class="reg-mini" id="regAgNota">Agentes por vuelo si hay menos o igual a X pax. Se tendrá en cuenta solamente, en caso excepcional donde no haya disponibilidad de agentes.</p>
+          <p class="reg-mini">Si desmarcas la casilla hay otra opción.</p>
+          <p class="reg-mini" id="regAgNota" style="margin-top:6px;">Si un vuelo tuviera una cantidad menor de pasajeros se podría optar por una cantidad menor de agentes.</p>
         </div>
         <div class="reg-seccion">
           <div class="reg-titulo">☕ Descansos</div>
           <div class="reg-grid">
             <div>
-              <label class="reg-lbl" for="regDescJor">Obligatorio jornada &gt; a</label>
+              <label class="reg-lbl" for="regDescJor">Tiempo de trabajo</label>
               <input type="number" id="regDescJor" value="361" min="0" max="720">
             </div>
           </div>
+          <p class="reg-mini">Tiempo de trabajo: minutos de trabajo requeridos para obtener un descanso.</p>
           <div class="reg-grid" style="margin-top:12px;">
             <div>
-              <label class="reg-lbl" for="regDescDur">Tiempo óptimo</label>
+              <label class="reg-lbl" for="regDescDur">Descanso y desplazamientos</label>
               <input type="number" id="regDescDur" value="70" step="5" min="30" max="180">
             </div>
             <div>
@@ -789,13 +791,13 @@
               <select id="regDescTol" class="reg-select"><option selected>0</option><option>5</option><option>10</option></select>
             </div>
           </div>
-          <p class="reg-mini">Incluyendo el tiempo de traslado de ida y vuelta.</p>
+          <p class="reg-mini">Descanso y desplazamientos: tiempo total, en minutos, correspondiente al descanso más los desplazamientos realizados después de un embarque y antes del siguiente.<br>Tolerancia: tiempo de posible reducción.</p>
         </div>
         <div class="reg-seccion">
           <div class="reg-titulo">🛡️ Cobertura de departamentos</div>
           <div class="reg-grid">
             <div>
-              <label class="reg-lbl" for="regCobDur">Tiempo traslado desde el STD</label>
+              <label class="reg-lbl" for="regCobDur">Desplazamiento</label>
               <input type="number" id="regCobDur" value="15" step="5" min="15" max="30">
             </div>
             <div>
@@ -803,6 +805,7 @@
               <select id="regCobJor" class="reg-select"><option>0</option><option selected>5</option><option>10</option></select>
             </div>
           </div>
+          <p class="reg-mini">Desplazamiento: tiempo en minutos entre el final de embarque y el inicio en otro departamento.<br>Tolerancia: tiempo de posible reducción.</p>
         </div>
       </div>
       <div class="modal-footer">
