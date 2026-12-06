@@ -756,6 +756,7 @@
             <div>
               <label class="reg-lbl" for="regAgVuelo">Agentes por vuelo</label>
               <input type="number" id="regAgVuelo" value="2" min="1" max="9">
+              <p class="reg-mini" style="margin-top:6px;">Si desmarcas la casilla hay otra opción.</p>
             </div>
             <div>
               <label class="reg-check" style="margin-top:30px;"><input type="checkbox" id="regAgSiempre" onchange="actualizarAgSiempre()" checked> Siempre</label>
@@ -765,11 +766,10 @@
               <input type="number" id="regAgMin" value="1" min="1" max="9">
             </div>
             <div id="regPaxUmbralWrap">
-              <label class="reg-lbl" for="regPaxUmbral">…si el avión tiene menos de:</label>
+              <label class="reg-lbl" for="regPaxUmbral">cantidad de pasajeros menor a:</label>
               <input type="number" id="regPaxUmbral" value="100" step="5" min="5" max="999">
             </div>
           </div>
-          <p class="reg-mini">Si desmarcas la casilla hay otra opción.</p>
           <p class="reg-mini" id="regAgNota" style="margin-top:6px;">Si un vuelo tuviera una cantidad menor de pasajeros se podría optar por una cantidad menor de agentes.</p>
         </div>
         <div class="reg-seccion">
@@ -801,11 +801,11 @@
               <input type="number" id="regCobDur" value="15" step="5" min="15" max="30">
             </div>
             <div>
-              <label class="reg-lbl" for="regCobJor">Tolerancia</label>
+              <label class="reg-lbl" for="regCobJor">Tolerancia desplazamiento</label>
               <select id="regCobJor" class="reg-select"><option>0</option><option selected>5</option><option>10</option></select>
             </div>
           </div>
-          <p class="reg-mini">Desplazamiento: tiempo en minutos entre el final de embarque y el inicio en otro departamento.<br>Tolerancia: tiempo de posible reducción.</p>
+          <p class="reg-mini">Desplazamiento: tiempo en minutos entre el final de embarque y el inicio en otro departamento.<br>Tolerancia desplazamiento: tiempo de posible reducción.</p>
         </div>
       </div>
       <div class="modal-footer">
