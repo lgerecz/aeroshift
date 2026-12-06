@@ -1971,20 +1971,14 @@ def _normalizar_hhmm(valor: Any) -> Optional[str]:
     return f"{h:02d}:{mi:02d}"
 
 
-def collect_flight_order_issues(data: Any) -> list:
-    """v14: la parrilla se ordena de primero a último del día, así que el STD
-    de cada fila nunca puede ser MENOR que el STD de la fila anterior (igual
-    sí: puede haber vuelos a la misma hora). Devuelve las filas que incumplen
-    la regla (índice 0-based sobre la lista combinada mañana+tarde)."""
-    issues = []
-    prev_min = None
-    prev_std = ""
-    prev_vuelo = ""
-    prev_idx = None
-    if not isinstance(data, dict):
-        return issues
-    flight_items = [
-        item for item in (data.get("manana") or []) + (data.get("tarde") or [])
+def sorted_flight_items(data: Any) -> list:
+    """v15: vuelos combinados (mañana+tarde) en el orden del papel — la
+    columna Nº de fila — cuando todas las filas la traen. Los cubos del
+    modelo pueden llegar en cualquier orden (páginas invertidas); el
+    orden real lo marca la primera columna del documento. Sin filas,
+    se conserva el orden de llegada."""
+    items = [
+        item for item in ((data or {}).get("manana") or []) + ((data or {}).get("tarde") or [])
         if isinstance(item, dict)
         and (
             str(item.get("tipo_elemento") or "").lower().strip() == "vuelo"
@@ -1992,6 +1986,28 @@ def collect_flight_order_issues(data: Any) -> list:
             or "numero_vuelo" in item
         )
     ]
+    filas = [item.get("fila") for item in items]
+    if items and all(f is not None and str(f) != "" for f in filas):
+        try:
+            items = sorted(items, key=lambda it: int(it.get("fila")))
+        except (TypeError, ValueError):
+            pass
+    return items
+
+
+def collect_flight_order_issues(data: Any) -> list:
+    """v14: la parrilla se ordena de primero a último del día, así que el STD
+    de cada fila nunca puede ser MENOR que el STD de la fila anterior (igual
+    sí: puede haber vuelos a la misma hora). Devuelve las filas que incumplen
+    la regla (índice 0-based sobre el orden del papel)."""
+    issues = []
+    prev_min = None
+    prev_std = ""
+    prev_vuelo = ""
+    prev_idx = None
+    if not isinstance(data, dict):
+        return issues
+    flight_items = sorted_flight_items(data)
     for index, item in enumerate(flight_items):
         std_norm = _normalizar_hhmm(item.get("std"))
         if std_norm is None:
@@ -2574,6 +2590,7 @@ ESQUEMA EXACTO
   "manana": [
     {
       "tipo_elemento": "vuelo",
+      "fila": 33,
       "destino": "SNN",
       "linea_aerea": "FR",
       "numero_vuelo": "FR2849",
@@ -2589,9 +2606,11 @@ REGLAS OBLIGATORIAS
 - No inventes, resumas, traduzcas ni corrijas los datos del documento.
 - No incluyas agentes ni objetos con tipo_elemento distinto de "vuelo".
 - Conserva el orden de las filas y combina todas las páginas cargadas.
+- Devuelve el número de fila de la primera columna en el campo fila.
 - Usa "manana" para STD anterior a 14:00 y "tarde" para STD desde 14:00.
 
 CAMPOS
+- fila: número entero de la primera columna (Nº de fila). Consérvalo tal cual: es la clave para ordenar la parrilla del día.
 - destino: código IATA visible, normalmente tres letras.
 - linea_aerea: código visible de la aerolínea, normalmente dos caracteres.
 - numero_vuelo: combina el código de aerolínea y los dígitos cuando aparezcan separados. Ejemplo: FR + 2849 = FR2849.
@@ -2634,6 +2653,7 @@ Si una página empieza directamente con filas que continúan la numeración de l
 13. GATE.
 - Para std usa siempre la columna 9: la hora inmediatamente ANTERIOR a la columna WEBS/PAX. Nunca la columna 8 PRE-Q ni la columna 6 CIERRE.
 - Para pax usa siempre la columna 10 WEBS, nunca la columna 11 BAGS.
+- Devuelve la columna 1 (número de fila) en el campo fila.
 - Si una fila tiene un STD menor que la fila anterior, has leído mal una columna: vuelve a mirar las columnas 8, 9 y 10.
 - Si después de STD aparecen dos números, el primero es WEBS/PAX y el segundo es BAGS.
 - Ejemplo fila 41: STD=13:55, WEBS=183 y BAGS=72 produce std="13:55" y pax=183. Nunca uses 72 como pax.
@@ -3599,15 +3619,7 @@ REGLAS
                     )
                 else:
                     try:
-                        flight_items = [
-                            item for item in (parsed_result.get("manana") or []) + (parsed_result.get("tarde") or [])
-                            if isinstance(item, dict)
-                            and (
-                                str(item.get("tipo_elemento") or "").lower().strip() == "vuelo"
-                                or "std" in item
-                                or "numero_vuelo" in item
-                            )
-                        ]
+                        flight_items = sorted_flight_items(parsed_result)
                         order_flags = {
                             issue["indice"]: issue
                             for issue in collect_flight_order_issues(parsed_result)
@@ -3915,6 +3927,10 @@ REGLAS
                                     "shift": shift_name
                                 })
                 elif tipo == "vuelo":
+                    try:
+                        fila_num = int(item.get("fila")) if item.get("fila") not in (None, "") else None
+                    except (TypeError, ValueError):
+                        fila_num = None
                     pax_val = item.get("pax")
                     if pax_val is None:
                         pax_val = item.get("webs")
@@ -3931,6 +3947,7 @@ REGLAS
 
                     formatted_flights.append({
                         "id": len(formatted_flights) + 1,
+                        "fila": fila_num,
                         "destination": clean_flight_text(item.get("destino")),
                         "airline": clean_flight_text(item.get("linea_aerea")),
                         "number": clean_flight_text(item.get("numero_vuelo")),
@@ -3941,6 +3958,13 @@ REGLAS
 
         process_items(raw_manana, "mañana")
         process_items(raw_tarde, "tarde")
+
+        # v15: la parrilla sale en el orden del papel (columna Nº de fila),
+        # aunque las páginas lleguen en otro orden o el modelo agrupe mal.
+        if formatted_flights and all(f.get("fila") is not None for f in formatted_flights):
+            formatted_flights.sort(key=lambda f: int(f["fila"]))
+            for _i, _f in enumerate(formatted_flights):
+                _f["id"] = _i + 1
         total_backend_seconds = round(time.monotonic() - request_started, 2)
 
         return {

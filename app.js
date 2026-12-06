@@ -2396,6 +2396,7 @@ async function uploadFileToBackend(files, type, textoPlano) {
         const newFlights = data.flights.map((f, index) => {
           return {
             id: f.id + currentLength, // Auto-increment ID to prevent duplicate key collisions!
+            fila: (f.fila === null || f.fila === undefined || f.fila === '') ? null : Number(f.fila),
             destination: f.destination ?? null,
             airline: f.airline ?? null,
             number: f.number ?? null,
@@ -2406,9 +2407,10 @@ async function uploadFileToBackend(files, type, textoPlano) {
           };
         });
         if (type === 'flights') {
-          extractedData.flights = [...extractedData.flights, ...newFlights];
+          // v15: mezcla por número de fila del papel
+          extractedData.flights = mezclarVuelosPorFila(extractedData.flights, newFlights);
         } else {
-          extractedData.flights = newFlights;
+          extractedData.flights = mezclarVuelosPorFila([], newFlights);
         }
       }
 
@@ -2464,20 +2466,6 @@ async function uploadFileToBackend(files, type, textoPlano) {
               'Aviso de verificación:\n\n' +
               (data.verification_warning ||
                 'La extracción principal se completó, pero no pudo finalizarse la segunda verificación de horarios. Revisa los horarios antes de importar.')
-            );
-          } else if (type === 'flights' && Number(data.order_issue_count || 0) > 0) {
-            const orderIssues = Array.isArray(data.order_issues) ? data.order_issues : [];
-            const orderPreview = orderIssues.slice(0, 8).map(iss =>
-              `- Fila ${Number(iss.indice) + 1} · ${iss.destino || ''} ${iss.numero_vuelo || ''}: STD ${iss.std} anterior a ${iss.std_anterior} del vuelo ${iss.vuelo_anterior || 'anterior'}`
-            ).join('\n');
-            const orderExtra = orderIssues.length > 8
-              ? `\n- Y ${orderIssues.length - 8} fila(s) más.`
-              : '';
-            alert(
-              'Aviso: orden de la parrilla de vuelos.\n\n' +
-              (data.order_warning || 'Hay vuelos con STD anterior al vuelo anterior de la parrilla.') +
-              '\n\n' + orderPreview + orderExtra +
-              '\n\nLa parrilla se ordena de primero a último del día: corrige o revisa estas filas antes de validar e importar.'
             );
           }
         } catch (err) {
@@ -2631,6 +2619,25 @@ async function validateUploadedData() {
         'Corrige las filas marcadas en rojo:\n' + details + extra
       );
       return;
+    }
+
+    // v15: aviso de orden sobre la parrilla COMPLETA ya ordenada por fila
+    // (el salto 23:15 → 06:00 de hojas invertidas se arregla al ordenar;
+    // este aviso informa de los saltos reales que quedan tras ordenar).
+    const saltosOrden = detectarSaltosOrden(extractedData.flights);
+    if (saltosOrden.length > 0) {
+      const previewOrden = saltosOrden.slice(0, 8).map(iss =>
+        `- Vuelo ${iss.indice + 1} · ${iss.destino} ${iss.numero_vuelo}: STD ${iss.std} anterior a ${iss.std_anterior} del vuelo ${iss.vuelo_anterior || 'anterior'}`
+      ).join('\n');
+      const extraOrden = saltosOrden.length > 8
+        ? `\n- Y ${saltosOrden.length - 8} fila(s) más.`
+        : '';
+      alert(
+        'Aviso: orden de la parrilla de vuelos.\n\n' +
+        'Hay vuelos con STD anterior al vuelo anterior de la parrilla. La parrilla se ordena de primero a último del día, así que el STD nunca puede bajar.\n\n' +
+        previewOrden + extraOrden +
+        '\n\nLa generación continúa, pero conviene revisar o corregir estas filas.'
+      );
     }
   }
 
@@ -3123,6 +3130,48 @@ function deleteAgentFromPreview(id) {
     invalidateQuadrantReview('agents');
     renderDetectedAgents();
   }
+}
+
+// v15: mezcla de vuelos por el número de fila de la primera columna del
+// papel: reemplaza filas re-subidas, añade las nuevas y ordena la parrilla
+// del día aunque las páginas se suban en otro orden (tarde → mañana).
+function mezclarVuelosPorFila(existentes, nuevos) {
+  const conFila = nuevos.filter(nf => nf.fila !== null && nf.fila !== undefined);
+  const sinFila = nuevos.filter(nf => nf.fila === null || nf.fila === undefined);
+  const merged = (existentes || []).filter(existing => {
+    if (existing.fila === null || existing.fila === undefined) return true;
+    return !conFila.some(nf => nf.fila === existing.fila);
+  });
+  const resultado = [...merged, ...conFila, ...sinFila];
+  if (resultado.length > 0 && resultado.every(f => f.fila !== null && f.fila !== undefined)) {
+    resultado.sort((a, b) => a.fila - b.fila);
+  }
+  resultado.forEach((f, index) => { f.id = index + 1; });
+  return resultado;
+}
+
+// v15: la parrilla se ordena de primero a último del día: el STD de cada
+// fila nunca puede ser menor que el de la fila anterior (igual sí).
+function detectarSaltosOrden(vuelos) {
+  const issues = [];
+  let prev = null;
+  (vuelos || []).forEach((flight, index) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(flight.time || '').trim());
+    if (!m) return;
+    const minutes = Number(m[1]) * 60 + Number(m[2]);
+    if (prev && minutes < prev.minutes) {
+      issues.push({
+        indice: index,
+        destino: flight.destination || '',
+        numero_vuelo: flight.number || '',
+        std: flight.time,
+        std_anterior: prev.time,
+        vuelo_anterior: prev.number || ''
+      });
+    }
+    prev = { minutes, time: flight.time, number: flight.number };
+  });
+  return issues;
 }
 
 function validateFlightForImport(flight) {
