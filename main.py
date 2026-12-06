@@ -1960,6 +1960,105 @@ def export_parrilla_xlsx(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=500, detail="No se pudo generar el archivo Excel.")
 
 
+def _normalizar_hhmm(valor: Any) -> Optional[str]:
+    """v14: normaliza una hora HH:MM; None si es inválida o ilegible."""
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", str(valor or ""))
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2))
+    if h > 23 or mi > 59:
+        return None
+    return f"{h:02d}:{mi:02d}"
+
+
+def collect_flight_order_issues(data: Any) -> list:
+    """v14: la parrilla se ordena de primero a último del día, así que el STD
+    de cada fila nunca puede ser MENOR que el STD de la fila anterior (igual
+    sí: puede haber vuelos a la misma hora). Devuelve las filas que incumplen
+    la regla (índice 0-based sobre la lista combinada mañana+tarde)."""
+    issues = []
+    prev_min = None
+    prev_std = ""
+    prev_vuelo = ""
+    prev_idx = None
+    if not isinstance(data, dict):
+        return issues
+    flight_items = [
+        item for item in (data.get("manana") or []) + (data.get("tarde") or [])
+        if isinstance(item, dict)
+        and (
+            str(item.get("tipo_elemento") or "").lower().strip() == "vuelo"
+            or "std" in item
+            or "numero_vuelo" in item
+        )
+    ]
+    for index, item in enumerate(flight_items):
+        std_norm = _normalizar_hhmm(item.get("std"))
+        if std_norm is None:
+            continue
+        std_min = int(std_norm[:2]) * 60 + int(std_norm[3:])
+        if prev_min is not None and std_min < prev_min:
+            issues.append({
+                "indice": index,
+                "destino": str(item.get("destino") or ""),
+                "numero_vuelo": str(item.get("numero_vuelo") or ""),
+                "std": std_norm,
+                "indice_anterior": prev_idx,
+                "vuelo_anterior": prev_vuelo,
+                "std_anterior": prev_std,
+            })
+        prev_min = std_min
+        prev_std = std_norm
+        prev_vuelo = str(item.get("numero_vuelo") or "")
+        prev_idx = index
+    return issues
+
+
+FLIGHT_VERIFICATION_SYSTEM_PROMPT = """
+Eres un verificador visual especializado exclusivamente en parrillas de vuelos aeroportuarios.
+Recibirás ampliaciones de la misma parrilla y una lista numerada procedente de una primera extracción.
+Las imágenes son vistas complementarias del mismo documento: tabla completa, mitad superior ampliada y mitad inferior ampliada.
+
+ESTRUCTURA DEL DOCUMENTO
+- Columnas: DESTINO, VUELO (código + dígitos), OPEN/APERTURA, CP/CIERRE, EMBARQUE (puede estar vacío), PRE-Q, STD, WEBS/PAX, BAGS, PB, GATE.
+- En páginas de continuación sin cabeceras, las columnas siguen exactamente el mismo orden.
+- La hora STD es la columna inmediatamente ANTERIOR a la columna WEBS/PAX; PRE-Q es la anterior a STD.
+- La parrilla está ordenada de primero a último del día: el STD de cada fila es mayor o igual que el STD de la fila anterior, nunca menor.
+
+TAREA
+- Revisa visualmente, una por una, TODOS los vuelos de la lista.
+- Revisa primero y con máxima atención los vuelos cuyo campo alertas no esté vacío.
+- Una alerta matemática no confirma el valor correcto: vuelve a leer los dígitos en la imagen.
+- Compara exclusivamente std_actual y pax_actual con la columna STD y la columna WEBS/PAX de la imagen.
+- Presta especial atención a los dígitos de las horas.
+- No cambies destino, aerolínea ni número de vuelo.
+- Conserva los valores actuales salvo que la diferencia sea claramente visible.
+
+Devuelve exclusivamente este JSON:
+{
+  "total_revisados": 0,
+  "correcciones": [
+    {
+      "indice": 0,
+      "destino": "GOT",
+      "vuelo": "FR91",
+      "std_actual": "14:55",
+      "std_corregido": "15:45",
+      "pax_actual": 201,
+      "pax_corregido": 201,
+      "confianza": "alta"
+    }
+  ]
+}
+
+REGLAS
+- total_revisados debe coincidir con el número total de vuelos recibidos.
+- Devuelve únicamente discrepancias claras.
+- Usa confianza="alta" solo cuando los dígitos sean claramente legibles.
+- Si no hay discrepancias, devuelve correcciones=[] con el total revisado.
+""".strip()
+
+
 @app.post("/extract")
 async def extract_data(
     model: Optional[str] = "gpt-5.6-luna",
@@ -2159,6 +2258,38 @@ async def extract_data(
                                 build_verification_image_block(table_crop, 1800),
                                 build_verification_image_block(morning_crop, 1500),
                                 build_verification_image_block(afternoon_crop, 1500),
+                            ])
+                        except Exception as crop_error:
+                            print(
+                                f"No se pudieron generar ampliaciones de {file.filename}: "
+                                f"{crop_error}"
+                            )
+                    elif document_type == "flights":
+                        # v14: vistas ampliadas de la parrilla para la segunda
+                        # lectura de STD/PAX: tabla completa, mitad superior y
+                        # mitad inferior (la parrilla es una tabla vertical).
+                        try:
+                            source_image = ImageOps.exif_transpose(
+                                Image.open(io.BytesIO(content))
+                            ).convert("RGB")
+                            image_width, image_height = source_image.size
+                            table_top = max(0, int(image_height * 0.04))
+                            table_bottom = min(image_height, int(image_height * 0.98))
+                            table_crop = source_image.crop(
+                                (0, table_top, image_width, table_bottom)
+                            )
+                            overlap = int(image_height * 0.02)
+                            middle = image_height // 2
+                            top_crop = source_image.crop(
+                                (0, table_top, image_width, min(image_height, middle + overlap))
+                            )
+                            bottom_crop = source_image.crop(
+                                (0, max(0, middle - overlap), image_width, table_bottom)
+                            )
+                            verification_image_blocks.extend([
+                                build_verification_image_block(table_crop, 1800),
+                                build_verification_image_block(top_crop, 1500),
+                                build_verification_image_block(bottom_crop, 1500),
                             ])
                         except Exception as crop_error:
                             print(
@@ -2472,6 +2603,8 @@ STD — REGLA CRÍTICA
 - Nunca utilices APERTU, APERTURA, EMBARQUE o CIERRE como STD.
 - Ejemplo: APERTU=02:45, CIERRE=05:05 y STD=05:45 produce std="05:45".
 - Normaliza 5:45 como 05:45 sin modificar los minutos.
+- La parrilla está ordenada de primero a último del día: el STD de cada fila es mayor o igual que el STD de la fila anterior, nunca menor.
+- Si al avanzar filas el STD disminuye, has leído una columna equivocada: la hora STD es la inmediatamente anterior a la columna WEBS/PAX.
 
 PAX / WEBS
 - Busca la columna WEBS y usa su valor como pax.
@@ -2485,19 +2618,23 @@ DATOS AUSENTES O ILEGIBLES
 - Un dato desconocido debe seguir siendo desconocido para que la interfaz lo marque y permita corregirlo.
 
 PÁGINAS DE CONTINUACIÓN SIN CABECERA
-Si una página empieza directamente con filas 41 o superiores, conserva esta estructura:
+Si una página empieza directamente con filas que continúan la numeración de la hoja anterior (por ejemplo 38 o superiores), las columnas siguen el mismo orden que la primera hoja:
 1. Número de fila.
 2. Destino.
 3. Código de aerolínea.
 4. Dígitos del vuelo.
-5. APERTURA.
-6. EMBARQUE.
-7. CIERRE.
-8. STD.
-9. WEBS, que es el valor de PAX.
-10. BAGS, que representa maletas y debe ignorarse.
-- Para std usa siempre la columna 8, nunca la columna 5.
-- Para pax usa siempre la columna 9 WEBS, nunca la columna 10 BAGS.
+5. OPEN o APERTURA.
+6. CP o CIERRE.
+7. EMBARQUE, que puede estar vacío.
+8. PRE-Q.
+9. STD.
+10. WEBS, que es el valor de PAX.
+11. BAGS, que representa maletas y debe ignorarse.
+12. PB.
+13. GATE.
+- Para std usa siempre la columna 9: la hora inmediatamente ANTERIOR a la columna WEBS/PAX. Nunca la columna 8 PRE-Q ni la columna 6 CIERRE.
+- Para pax usa siempre la columna 10 WEBS, nunca la columna 11 BAGS.
+- Si una fila tiene un STD menor que la fila anterior, has leído mal una columna: vuelve a mirar las columnas 8, 9 y 10.
 - Si después de STD aparecen dos números, el primero es WEBS/PAX y el segundo es BAGS.
 - Ejemplo fila 41: STD=13:55, WEBS=183 y BAGS=72 produce std="13:55" y pax=183. Nunca uses 72 como pax.
 
@@ -3056,6 +3193,7 @@ COMPROBACIÓN FINAL
         errors = []
         first_extraction_seconds = None
         first_validation_issues = []
+        first_flight_order_issues = []
         deterministic_repairs = []
 
         for model_name in models_to_try:
@@ -3170,6 +3308,7 @@ COMPROBACIÓN FINAL
                     first_validation_issues = validate_turns_json(parsed_result)
                 elif document_type == "flights":
                     validate_flights_json(parsed_result)
+                    first_flight_order_issues = collect_flight_order_issues(parsed_result)
 
                 first_extraction_seconds = round(
                     time.monotonic() - first_call_started, 2
@@ -3439,6 +3578,192 @@ REGLAS
                         "la segunda verificación de horarios. Revisa los horarios antes de importar."
                     )
 
+        elif document_type == "flights":
+            # v14: segunda lectura visual de la parrilla (STD/PAX), igual que en
+            # turnos. Con tabla pegada desde Excel no hay OCR: no se verifica.
+            flight_image_blocks = [
+                block for block in user_content_blocks
+                if isinstance(block, dict) and block.get("type") == "image_url"
+            ]
+            if not flight_image_blocks:
+                pass
+            else:
+                verification_completed = False
+                elapsed = time.monotonic() - request_started
+                remaining_budget = 195.0 - elapsed
+
+                if remaining_budget < 25.0:
+                    verification_warning = (
+                        "La extracción principal se completó, pero no quedó tiempo "
+                        "suficiente para la segunda verificación de la parrilla."
+                    )
+                else:
+                    try:
+                        flight_items = [
+                            item for item in (parsed_result.get("manana") or []) + (parsed_result.get("tarde") or [])
+                            if isinstance(item, dict)
+                            and (
+                                str(item.get("tipo_elemento") or "").lower().strip() == "vuelo"
+                                or "std" in item
+                                or "numero_vuelo" in item
+                            )
+                        ]
+                        order_flags = {
+                            issue["indice"]: issue
+                            for issue in collect_flight_order_issues(parsed_result)
+                        }
+                        verification_rows = []
+                        for index, item in enumerate(flight_items):
+                            row = {
+                                "indice": index,
+                                "destino": item.get("destino"),
+                                "vuelo": item.get("numero_vuelo"),
+                                "std_actual": item.get("std"),
+                                "pax_actual": item.get("pax"),
+                                "alertas": [],
+                            }
+                            flag = order_flags.get(index)
+                            if flag:
+                                row["alertas"] = [
+                                    "STD " + str(flag["std"]) + " menor que el vuelo anterior "
+                                    + str(flag["vuelo_anterior"]) + " (" + str(flag["std_anterior"]) + ")"
+                                ]
+                            verification_rows.append(row)
+
+                        if verification_image_blocks:
+                            verification_content = list(verification_image_blocks)
+                        else:
+                            verification_content = flight_image_blocks
+                        verification_content.append({
+                            "type": "text",
+                            "text": (
+                                "Lista de la primera extracción:\n"
+                                + json.dumps(verification_rows, ensure_ascii=False)
+                            ),
+                        })
+
+                        verification_timeout = min(60.0, max(15.0, remaining_budget - 5.0))
+                        verification_client = client.with_options(
+                            timeout=verification_timeout,
+                            max_retries=0,
+                        )
+                        verification_call_started = time.monotonic()
+                        verification_params = {
+                            "model": selected_model,
+                            "messages": [
+                                {"role": "system", "content": FLIGHT_VERIFICATION_SYSTEM_PROMPT},
+                                {"role": "user", "content": verification_content},
+                            ],
+                            "response_format": {"type": "json_object"},
+                        }
+                        if is_deepseek:
+                            verification_params["max_tokens"] = 6000
+                            verification_params["extra_body"] = {
+                                "thinking": {"type": "disabled"}
+                            }
+                        else:
+                            verification_params["max_completion_tokens"] = 6000
+                            verification_params["reasoning_effort"] = "high"
+                        verification_response = verification_client.chat.completions.create(
+                            **verification_params
+                        )
+                        verification_raw = verification_response.choices[0].message.content
+                        if not verification_raw:
+                            raise ValueError("La segunda verificación devolvió contenido vacío.")
+                        verification_raw = verification_raw.strip()
+                        if verification_raw.startswith("```"):
+                            verification_raw = re.sub(
+                                r"^```(?:json)?\n", "", verification_raw, flags=re.IGNORECASE
+                            )
+                            verification_raw = re.sub(r"\n```$", "", verification_raw).strip()
+                        verification_result = json.loads(verification_raw)
+
+                        total_reviewed = verification_result.get("total_revisados")
+                        corrections = verification_result.get("correcciones")
+                        if total_reviewed != len(flight_items):
+                            raise ValueError(
+                                "La segunda verificación no confirmó todos los vuelos."
+                            )
+                        if not isinstance(corrections, list):
+                            raise ValueError("La segunda verificación no devolvió correcciones válidas.")
+
+                        used_indexes = set()
+                        for correction in corrections:
+                            try:
+                                if not isinstance(correction, dict):
+                                    continue
+                                index = int(correction.get("indice"))
+                                if index in used_indexes or not 0 <= index < len(flight_items):
+                                    continue
+                                if str(correction.get("confianza") or "").lower().strip() != "alta":
+                                    continue
+                                item = flight_items[index]
+                                expected_vuelo = str(item.get("numero_vuelo") or "").upper().strip()
+                                correction_vuelo = str(correction.get("vuelo") or "").upper().strip()
+                                if correction_vuelo and expected_vuelo and correction_vuelo != expected_vuelo:
+                                    continue
+                                std_actual_txt = str(item.get("std") or "").strip()
+                                std_actual_echo = str(correction.get("std_actual") or "").strip()
+                                if std_actual_echo and std_actual_echo != std_actual_txt:
+                                    continue
+                                pax_actual_val = item.get("pax")
+                                pax_actual_echo = correction.get("pax_actual")
+                                if pax_actual_echo is not None and str(pax_actual_echo) != str(pax_actual_val):
+                                    continue
+                                std_nuevo = _normalizar_hhmm(correction.get("std_corregido"))
+                                if std_nuevo and std_nuevo != std_actual_txt:
+                                    verification_changes.append({
+                                        "indice": index,
+                                        "vuelo": expected_vuelo,
+                                        "campo": "std",
+                                        "antes": std_actual_txt,
+                                        "despues": std_nuevo,
+                                    })
+                                    item["std"] = std_nuevo
+                                    verification_corrections += 1
+                                pax_nuevo = correction.get("pax_corregido")
+                                try:
+                                    pax_nuevo = int(pax_nuevo) if pax_nuevo not in (None, "") else None
+                                except (TypeError, ValueError):
+                                    pax_nuevo = None
+                                if pax_nuevo is not None and 0 <= pax_nuevo <= 999 and pax_nuevo != pax_actual_val:
+                                    verification_changes.append({
+                                        "indice": index,
+                                        "vuelo": expected_vuelo,
+                                        "campo": "pax",
+                                        "antes": pax_actual_val,
+                                        "despues": pax_nuevo,
+                                    })
+                                    item["pax"] = pax_nuevo
+                                    verification_corrections += 1
+                                used_indexes.add(index)
+                            except Exception as correction_error:
+                                print(f"Corrección de vuelo descartada: {correction_error}")
+                                continue
+
+                        verification_seconds = round(
+                            time.monotonic() - verification_call_started, 2
+                        )
+                        verification_completed = True
+                        print(
+                            "Segunda verificación de la parrilla completada: "
+                            f"{verification_corrections} correcciones aplicadas."
+                        )
+
+                    except Exception as verification_error:
+                        if "verification_call_started" in locals():
+                            verification_seconds = round(
+                                time.monotonic() - verification_call_started, 2
+                            )
+                        print(
+                            "La segunda verificación de la parrilla no se completó: "
+                            f"{verification_error}"
+                        )
+                        verification_warning = (
+                            "La extracción principal se completó, pero no pudo finalizarse "
+                            "la segunda verificación de la parrilla. Revisa los horarios antes de importar."
+                        )
+
         final_validation_issues = []
         validation_row_count = 0
         validation_warning = ""
@@ -3454,6 +3779,19 @@ REGLAS
                     f"Quedan {len(final_validation_issues)} incidencias pendientes "
                     f"en {validation_row_count} filas. "
                     "Corrige las filas marcadas antes de validar e importar."
+                )
+
+        final_order_issues = []
+        order_warning = ""
+        if document_type == "flights":
+            # v14: la parrilla nunca baja de hora (de primero a último del día).
+            final_order_issues = collect_flight_order_issues(parsed_result)
+            if final_order_issues:
+                order_warning = (
+                    f"Hay {len(final_order_issues)} vuelos con STD anterior al vuelo anterior "
+                    "de la parrilla. La parrilla se ordena de primero a último del día, "
+                    "así que el STD nunca puede bajar. Revisa las filas indicadas antes de "
+                    "validar e importar."
                 )
 
         # La fecha no se extrae por IA; debe introducirla manualmente el usuario.
@@ -3624,6 +3962,9 @@ REGLAS
             "validation_issue_count": len(final_validation_issues),
             "validation_row_count": validation_row_count,
             "validation_warning": validation_warning,
+            "order_issues": final_order_issues,
+            "order_issue_count": len(final_order_issues),
+            "order_warning": order_warning,
             "first_extraction_seconds": first_extraction_seconds,
             "verification_seconds": verification_seconds,
             "total_backend_seconds": total_backend_seconds,

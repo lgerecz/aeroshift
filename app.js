@@ -2465,6 +2465,20 @@ async function uploadFileToBackend(files, type, textoPlano) {
               (data.verification_warning ||
                 'La extracción principal se completó, pero no pudo finalizarse la segunda verificación de horarios. Revisa los horarios antes de importar.')
             );
+          } else if (type === 'flights' && Number(data.order_issue_count || 0) > 0) {
+            const orderIssues = Array.isArray(data.order_issues) ? data.order_issues : [];
+            const orderPreview = orderIssues.slice(0, 8).map(iss =>
+              `- Fila ${Number(iss.indice) + 1} · ${iss.destino || ''} ${iss.numero_vuelo || ''}: STD ${iss.std} anterior a ${iss.std_anterior} del vuelo ${iss.vuelo_anterior || 'anterior'}`
+            ).join('\n');
+            const orderExtra = orderIssues.length > 8
+              ? `\n- Y ${orderIssues.length - 8} fila(s) más.`
+              : '';
+            alert(
+              'Aviso: orden de la parrilla de vuelos.\n\n' +
+              (data.order_warning || 'Hay vuelos con STD anterior al vuelo anterior de la parrilla.') +
+              '\n\n' + orderPreview + orderExtra +
+              '\n\nLa parrilla se ordena de primero a último del día: corrige o revisa estas filas antes de validar e importar.'
+            );
           }
         } catch (err) {
           console.error("Defensive catch in upload success timer:", err);
