@@ -916,6 +916,18 @@ def optimize_schedule(req: OptimizeRequest):
         _ac_pen_total = ((_ac_pen * sum(_ac_slacks) if _ac_slacks else 0)
                           + _ac_y_pen * sum(y_ac.values()))
 
+        # v18: desempate hacia el EMBARQUE — un agente activo SIN vuelos (que
+        # no esté en el mostrador por auto check-in, que ya tiene su coste
+        # propio) cuesta 2: si dos cuadrantes empatan, gana el que deje
+        # menos gente «sin embarques» (los embarques tienen prioridad).
+        _term_idle = 0
+        for _ia in range(A):
+            if _ia in y_ac:
+                continue
+            _idle18 = model.NewBoolVar(f'idle_{_ia}')
+            model.Add(_idle18 >= 1 - sum(x[_ia][_vi] for _vi in range(V)))
+            _term_idle += 2 * _idle18
+
         # v11.4: NO DOS TOLERANCIAS DE ENTRADA EN EL MISMO EMBARQUE — en cada
         # vuelo, como mucho UN agente puede entrar «con tolerancia» (su margen
         # de entrada cae DESPUÉS del inicio del embarque: entraría a STD−60 en
@@ -956,7 +968,7 @@ def optimize_schedule(req: OptimizeRequest):
         # de agentes, que son muchos)
         _cob_pen = _pen_cob * sum(cob_slacks)
         if tolerar:
-            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total + _term_zona)
+            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total + _term_zona + _term_idle)
         elif MODO == 'EQUILIBRADO':
             max_c = model.NewIntVar(0, V, 'mc')
             min_c = model.NewIntVar(0, V, 'nc')
@@ -964,9 +976,9 @@ def optimize_schedule(req: OptimizeRequest):
             model.AddMinEquality(min_c, carga_ag)
             diff = model.NewIntVar(0, V, 'd')
             model.Add(diff == max_c - min_c)
-            model.Minimize(_escala_diff * diff + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total + _term_zona)
+            model.Minimize(_escala_diff * diff + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total + _term_zona + _term_idle)
         elif MODO == 'PROPORCIONAL':
-            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _tol_par_pen - _term_orden - _term_par - _ac_pen_total - _term_zona)
+            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _tol_par_pen - _term_orden - _term_par - _ac_pen_total - _term_zona - _term_idle)
 
         # Solve model
         solver.parameters.max_time_in_seconds = float(R.tiempo_limite_segundos)
@@ -1433,6 +1445,81 @@ def optimize_schedule(req: OptimizeRequest):
                 'ultima': f"{max(fins)//60:02d}:{max(fins)%60:02d}",
             })
         resumen_embarques.sort(key=lambda r: (-r['embarques'], -r['jornada']))
+
+        # v18: pestaña AUTO CHECK-IN — agentes disponibles fuera de embarques,
+        # tramo a tramo, sobre la ventana operativa del día (primera OP →
+        # último CP). Disponibilidad con los tiempos de los parámetros de
+        # validación: hasta preparacion_entrada ANTES de cada embarque y desde
+        # cobertura_duracion DESPUÉS de cada STD (el desplazamiento al
+        # departamento); sin embarques → todo el turno. Marcas por línea:
+        # ⏳ tramo donde podría caber su descanso (jornada que lo requiere y
+        # hueco ≥ ventana_reporte) y 🟢 puede cubrir otros departamentos
+        # (tiene espec, como el pool de cobertura).
+        _autocheckin_tramos = None
+        if VUELOS:
+            _w0 = max(0, min(v['std_min'] for v in VUELOS) - 180)
+            _w1 = max(v['std_min'] for v in VUELOS) - 60
+            if _w1 > _w0:
+                _prep18, _cob18 = R.preparacion_entrada, R.cobertura_duracion
+
+                def _hhmm18(_m):
+                    return f"{(_m // 60) % 24:02d}:{_m % 60:02d}"
+
+                def _ivs18(ag):
+                    _vag = sorted(por_ag.get(ag['id'], []), key=lambda v: v['emb_inicio'])
+                    if not _vag:
+                        return [(ag['_t_ini'], ag['_t_fin'])]
+                    _ivs = []
+                    if _vag[0]['emb_inicio'] - _prep18 > ag['_t_ini']:
+                        _ivs.append((ag['_t_ini'], _vag[0]['emb_inicio'] - _prep18))
+                    for _i in range(len(_vag) - 1):
+                        _s = _vag[_i]['std_min'] + _cob18
+                        _e = _vag[_i + 1]['emb_inicio'] - _prep18
+                        if _e > _s:
+                            _ivs.append((_s, _e))
+                    _s = _vag[-1]['std_min'] + _cob18
+                    if ag['_t_fin'] > _s:
+                        _ivs.append((_s, ag['_t_fin']))
+                    return _ivs
+
+                _c0 = (_w0 + 60) if _w0 % 60 == 0 else ((_w0 // 60 + 1) * 60)
+                _segs18 = [(_w0, min(_c0, _w1))]
+                _c18 = _c0
+                while _c18 < _w1:
+                    _nc = min(_c18 + 60, _w1)
+                    _segs18.append((_c18, _nc))
+                    _c18 = _nc
+                _tramos18 = []
+                for _a0, _a1 in _segs18:
+                    _lineas = []
+                    for ag in todos_csa:
+                        _pzs = [(max(_s, _a0), min(_e, _a1)) for _s, _e in _ivs18(ag)]
+                        _pzs = [(_s, _e) for _s, _e in _pzs if _e > _s]
+                        if not _pzs:
+                            continue
+                        _mins = sum(_e - _s for _s, _e in _pzs)
+                        _pct = 100.0 * _mins / (_a1 - _a0)
+                        if abs(_pct - round(_pct)) < 0.005:
+                            _pct_s = f"{round(_pct)}%"
+                        else:
+                            _pct_s = f"{_pct:.2f}".replace('.', ',') + '%'
+                        _lineas.append({
+                            'nombre': ag['nombre'],
+                            'intervalos': ' + '.join(f"{_hhmm18(_s)} - {_hhmm18(_e)}" for _s, _e in _pzs),
+                            'pct': _pct_s,
+                            'descanso': bool(ag['_jornada'] >= R.descanso_recomendable_jornada
+                                             and _mins >= R.ventana_reporte_min),
+                            'cubre': bool(ag['espec']),
+                        })
+                    _lineas.sort(key=lambda r: (r['intervalos'], r['nombre']))
+                    _tramos18.append({
+                        'desde': _hhmm18(_a0), 'hasta': _hhmm18(_a1),
+                        'total': len(_lineas), 'agentes': _lineas,
+                    })
+                _autocheckin_tramos = {
+                    'ventana': {'desde': _hhmm18(_w0), 'hasta': _hhmm18(_w1)},
+                    'tramos': _tramos18,
+                }
         _texto_informe = stdout_capture.getvalue()
         if tolerante_usado and vuelos_bajo_minimo:
             _cods = ' · '.join(
@@ -1456,6 +1543,7 @@ def optimize_schedule(req: OptimizeRequest):
                 for _ag_f, _v_f in forzadas
             ],
             "resumen_embarques": resumen_embarques,
+            "autocheckin_tramos": _autocheckin_tramos,
             "vuelos_bajo_minimo": vuelos_bajo_minimo,
             "reglas_aplicadas": R.model_dump(),
             "assignments": results_mapped,

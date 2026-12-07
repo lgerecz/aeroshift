@@ -1325,10 +1325,12 @@ function cambiarVistaInformes(pane) {
 function actualizarBotonesVista() {
   const bd = document.getElementById('btnVistaDescansos');
   const be = document.getElementById('btnVistaEmbarques');
+  const ba = document.getElementById('btnVistaAutoCheckin');
   const bv = document.getElementById('btnVistaVertical');
   const bh = document.getElementById('btnVistaHorizontal');
   if (bd) bd.classList.toggle('active', vistaInformes === 'descansos');
   if (be) be.classList.toggle('active', vistaInformes === 'embarques');
+  if (ba) ba.classList.toggle('active', vistaInformes === 'autocheckin');
   if (bv) bv.classList.toggle('active', !vistaInformes && vistaParrilla === 'vertical');
   if (bh) bh.classList.toggle('active', !vistaInformes && vistaParrilla === 'horizontal');
 }
@@ -1363,11 +1365,48 @@ function pintarLineasInforme(texto) {
   }).join('');
 }
 
+// v18: pestaña Auto Check-In — agentes disponibles fuera de embarques por
+// tramos horarios sobre la ventana operativa del día (datos del backend:
+// hasta prepararacion antes de embarcar y desde STD+cobertura después).
+function renderAutoCheckinPane(ac) {
+  if (!ac || !Array.isArray(ac.tramos) || ac.tramos.length === 0) {
+    return '<div style="color:#6b7280; font-size:12.5px;">Aún no hay informe. Genera la parrilla y esta vista mostrará, hora a hora, los agentes disponibles para auto check-in.</div>';
+  }
+  const leyenda = '<div style="color:#9CA3B4; font-size:12px; margin-bottom:6px;">' +
+    `Ventana operativa: ${escapeHtml(ac.ventana.desde)} – ${escapeHtml(ac.ventana.hasta)} · Agentes fuera de embarques en cada tramo: unos descansan ⏳, otros podrían reforzar embarques, cubrir otros departamentos 🟢 o quedarse en auto check-in.` +
+    '</div>';
+  const bloques = ac.tramos.map(tr => {
+    const lineas = (tr.agentes || []).map(a => {
+      const marcas = (a.descanso ? ' ⏳' : '') + (a.cubre ? ' 🟢' : '');
+      return `<div style="color:#9CA3B4;"><span style="color:#e8eaf0; font-weight:700;">${escapeHtml(a.nombre)}:</span> ${escapeHtml(a.intervalos)}: <span style="color:#e8eaf0;">${escapeHtml(a.pct)}</span>${marcas}</div>`;
+    }).join('');
+    return `<div style="margin-top:10px;"><div style="color:#f5c518; font-weight:700;">${escapeHtml(tr.desde)} - ${escapeHtml(tr.hasta)}: ${tr.total} agente${tr.total === 1 ? '' : 's'}</div>${lineas || '<div style="color:#6b7280;">Sin agentes disponibles</div>'}</div>`;
+  }).join('');
+  const leyendaFinal = '<div style="color:#6b7280; font-size:11.5px; margin-top:12px;">⏳ posible descanso en ese tramo · 🟢 puede cubrir otros departamentos (LL, OPS, TKT…)</div>';
+  return leyenda + bloques + leyendaFinal;
+}
+
+function pintarPanelAutoCheckin() {
+  const panel = document.getElementById('panelInformes');
+  if (!panel) return;
+  const ac = ultimoInforme && ultimoInforme.autocheckin;
+  panel.innerHTML =
+    `<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
+       <div style="color:#9CA3B4; font-size:11px; letter-spacing:1px; font-weight:700;">AUTO CHECK-IN · AGENTES DISPONIBLES POR HORA</div>
+     </div>` +
+    `<div style="font-family:'Consolas','Courier New',monospace; font-size:12.5px; line-height:1.5;">${renderAutoCheckinPane(ac)}</div>` +
+    `<button id="btnSubirArriba" onclick="var p=document.getElementById('panelInformes'); if(p&&p.scrollHeight>p.clientHeight){p.scrollTo({top:0,behavior:'smooth'});} window.scrollTo({top:0,behavior:'smooth'}); var w=document.querySelector('.schedule-wrapper'); if(w&&w.scrollHeight>w.clientHeight) w.scrollTo({top:0,behavior:'smooth'});" title="Volver arriba" aria-label="Volver arriba" style="position: sticky; bottom: 10px; margin-left: auto; margin-top: 12px; display: block; width: 38px; height: 38px; border: none; border-radius: 50%; background: #378add; color: #ffffff; font-size: 17px; font-weight: 900; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.35); transition: all 0.15s; padding: 0;" onmouseover="this.style.background='#1e70c5'; this.style.transform='translateY(-1px)'" onmouseout="this.style.background='#378add'; this.style.transform='none'">↑</button>`;
+  panel.style.display = 'block';
+  const wrapper = document.querySelector('.schedule-wrapper');
+  if (wrapper) wrapper.style.display = 'none';
+}
+
 function pintarPanelInformes() {
   const panel = document.getElementById('panelInformes');
   const wrapper = document.querySelector('.schedule-wrapper');
   if (!panel) return;
   if (!vistaInformes) { panel.style.display = 'none'; if (wrapper) wrapper.style.display = ''; return; }
+  if (vistaInformes === 'autocheckin') { pintarPanelAutoCheckin(); return; }
   const esDescansos = vistaInformes === 'descansos';
   const textoSeccion = textoSeccionInforme(esDescansos ? 'DESCANSOS' : 'LISTADO POR CANTIDAD DE EMBARQUES');
   const contenido = esDescansos
@@ -2740,7 +2779,8 @@ async function validateUploadedData() {
     ultimoInforme = {
       resumen: Array.isArray(result.resumen_embarques) ? result.resumen_embarques : [],
       texto: result.report_text || '',
-      extra: Number(result.tolerancia_extra_usada) || 0
+      extra: Number(result.tolerancia_extra_usada) || 0,
+      autocheckin: result.autocheckin_tramos || null
     };
     const namesByFlight = result.flight_agent_names || {};
     const applyNames = flight => {
