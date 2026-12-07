@@ -1373,17 +1373,20 @@ function renderAutoCheckinPane(ac) {
     return '<div style="color:#6b7280; font-size:12.5px;">Aún no hay informe. Genera la parrilla y esta vista mostrará, hora a hora, los agentes disponibles para auto check-in.</div>';
   }
   const leyenda = '<div style="color:#9CA3B4; font-size:12px; margin-bottom:6px;">' +
-    `Ventana operativa: ${escapeHtml(ac.ventana.desde)} – ${escapeHtml(ac.ventana.hasta)} · Agentes fuera de embarques en cada tramo: unos descansan ⏳, otros podrían reforzar embarques, cubrir otros departamentos 🟢 o quedarse en auto check-in.` +
+    `Ventana operativa: ${escapeHtml(ac.ventana.desde)} – ${escapeHtml(ac.ventana.hasta)} · Agentes fuera de embarques en cada tramo: unos descansan, otros podrían reforzar embarques, cubrir otros departamentos o quedarse en auto check-in.` +
     '</div>';
   const bloques = ac.tramos.map(tr => {
-    const lineas = (tr.agentes || []).map(a => {
-      const marcas = (a.descanso ? ' ⏳' : '') + (a.cubre ? ' 🟢' : '');
-      return `<div style="color:#9CA3B4;"><span style="color:#e8eaf0; font-weight:700;">${escapeHtml(a.nombre)}:</span> ${escapeHtml(a.intervalos)}: <span style="color:#e8eaf0;">${escapeHtml(a.pct)}</span>${marcas}</div>`;
-    }).join('');
-    return `<div style="margin-top:10px;"><div style="color:#f5c518; font-weight:700;">${escapeHtml(tr.desde)} - ${escapeHtml(tr.hasta)}: ${tr.total} agente${tr.total === 1 ? '' : 's'}</div>${lineas || '<div style="color:#6b7280;">Sin agentes disponibles</div>'}</div>`;
+    // v19: alertas de tramo descubierto (sin nadie en el mostrador) justo
+    // debajo del título del tramo; sin emojis en las líneas de agentes.
+    const alertas = (tr.descubiertos || []).map(d =>
+      `<div style="color:#f59e0b; font-weight:700;">⚠️ ${escapeHtml(d.desde)} - ${escapeHtml(d.hasta)} ${escapeHtml(d.pct)} tramo descubierto.</div>`
+    ).join('');
+    const lineas = (tr.agentes || []).map(a =>
+      `<div style="color:#9CA3B4;"><span style="color:#e8eaf0; font-weight:700;">${escapeHtml(a.nombre)}:</span> ${escapeHtml(a.intervalos)}: <span style="color:#e8eaf0;">${escapeHtml(a.pct)}</span></div>`
+    ).join('');
+    return `<div style="margin-top:10px;"><div style="color:#f5c518; font-weight:700;">${escapeHtml(tr.desde)} - ${escapeHtml(tr.hasta)}: ${tr.total} agente${tr.total === 1 ? '' : 's'}</div>${alertas}${lineas || '<div style="color:#6b7280;">Sin agentes disponibles</div>'}</div>`;
   }).join('');
-  const leyendaFinal = '<div style="color:#6b7280; font-size:11.5px; margin-top:12px;">⏳ posible descanso en ese tramo · 🟢 puede cubrir otros departamentos (LL, OPS, TKT…)</div>';
-  return leyenda + bloques + leyendaFinal;
+  return leyenda + bloques;
 }
 
 function pintarPanelAutoCheckin() {
