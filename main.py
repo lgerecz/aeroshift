@@ -622,7 +622,9 @@ def optimize_schedule(req: OptimizeRequest):
     _escala_diff = 100 if (_coste_orden or _criterio_par == 'fijas') else 1
     # v12.8: ventana del auto check-in = primera OP (STD−180) → último CP (STD−60)
     _ac_X = max(0, int(R.agentes_autocheckin))
-    _ac_pen = 10_000
+    _ac_pen = 500        # v17: por debajo de TODAS las reglas de tiempo (1e6/100k/1000):
+    _ac_y_pen = 1        # v17: los tiempos y las tolerancias mandan; la cuota es orientativa y
+                         # se cubre con el mínimo de personal (primero quien no puede volar)
     _ac_op = min(v['std_min'] - 180 for v in VUELOS)
     _ac_cl = max(v['std_min'] - 60 for v in VUELOS)
     _ids_forzados = {a['id'] for a, _vf in forzadas}
@@ -665,6 +667,24 @@ def optimize_schedule(req: OptimizeRequest):
                     model.Add(_t >= x[_q][vi] - x[_p][vi])
                     _par_terms.append(_t)
             _term_par = _pen_par_fija * sum(_par_terms)
+        # v17: ESTABILIDAD DE ZONA (orientativa, pen 300): un agente embarca
+        # de preferencia en una sola zona durante el día y solo cambia de
+        # zona si es inevitable. Por debajo de las reglas de tiempo
+        # (1e6/100k/1000) y por encima de parejas fijas (120).
+        _zona_pen = 300
+        _zonas_lista = sorted({v['zona'] for v in VUELOS})
+        _zona_idx = [_zonas_lista.index(v['zona']) for v in VUELOS]
+        _z_terms = []
+        for ai in range(A):
+            _has = model.NewBoolVar(f'hz_{ai}')
+            _zs = [model.NewBoolVar(f'zz_{ai}_{_g}') for _g in _zonas_lista]
+            for _b in _zs:
+                model.Add(_b <= _has)
+            model.Add(sum(x[ai][vi] for vi in range(V)) >= 1).OnlyEnforceIf(_has)
+            for vi in range(V):
+                model.Add(x[ai][vi] <= _zs[_zona_idx[vi]])
+            _z_terms.append(sum(_zs) - _has)
+        _term_zona = _zona_pen * sum(_z_terms)
         TOL_ENT, TOL_SAL = R.tol_entrada, R.tol_salida
         for _ag_f, _v_f in forzadas:
             model.Add(x[activos_idx[_ag_f['id']]][vi_por_id[_v_f['id']]] == 1)
@@ -864,11 +884,15 @@ def optimize_schedule(req: OptimizeRequest):
             if len(_ais) > 1:
                 model.AddNoOverlap(_ais)
 
-        # v12.8: COBERTURA DE AUTO CHECK-IN (orientativa). Cuentan los
+        # v12.8/v17: COBERTURA DE AUTO CHECK-IN (orientativa). Cuentan los
         # excluidos del cuadrante y el motor añade los necesarios
-        # retirándolos de TODOS los embarques (y_ac). SOFT (pen 10k por
-        # agente que falta en cada punto): a primeras o últimas horas el
-        # número puede quedar por debajo y no bloquea nada.
+        # retirándolos de TODOS los embarques (y_ac). SOFT (pen 500 por
+        # agente que falta en cada punto, SIEMPRE por debajo de las reglas
+        # de tiempo): los embarques tienen prioridad sobre el mostrador y
+        # el número puede quedar por debajo sin bloquear nada. Además cada
+        # agente puesto en mostrador cuesta 1 (v17): la cuota se cubre con
+        # el mínimo de personal y el motor NO aparca agentes útiles que
+        # podrían estar embarcando.
         y_ac = {}
         _ac_slacks = []
         if _ac_X > 0:
@@ -889,7 +913,8 @@ def optimize_schedule(req: OptimizeRequest):
                 _sl = model.NewIntVar(0, _ac_X, f'acsl_{_p}')
                 model.Add(_cnt + _sl >= _ac_X)
                 _ac_slacks.append(_sl)
-        _ac_pen_total = _ac_pen * sum(_ac_slacks) if _ac_slacks else 0
+        _ac_pen_total = ((_ac_pen * sum(_ac_slacks) if _ac_slacks else 0)
+                          + _ac_y_pen * sum(y_ac.values()))
 
         # v11.4: NO DOS TOLERANCIAS DE ENTRADA EN EL MISMO EMBARQUE — en cada
         # vuelo, como mucho UN agente puede entrar «con tolerancia» (su margen
@@ -931,7 +956,7 @@ def optimize_schedule(req: OptimizeRequest):
         # de agentes, que son muchos)
         _cob_pen = _pen_cob * sum(cob_slacks)
         if tolerar:
-            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total)
+            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total + _term_zona)
         elif MODO == 'EQUILIBRADO':
             max_c = model.NewIntVar(0, V, 'mc')
             min_c = model.NewIntVar(0, V, 'nc')
@@ -939,9 +964,9 @@ def optimize_schedule(req: OptimizeRequest):
             model.AddMinEquality(min_c, carga_ag)
             diff = model.NewIntVar(0, V, 'd')
             model.Add(diff == max_c - min_c)
-            model.Minimize(_escala_diff * diff + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total)
+            model.Minimize(_escala_diff * diff + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total + _term_zona)
         elif MODO == 'PROPORCIONAL':
-            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _tol_par_pen - _term_orden - _term_par - _ac_pen_total)
+            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _tol_par_pen - _term_orden - _term_par - _ac_pen_total - _term_zona)
 
         # Solve model
         solver.parameters.max_time_in_seconds = float(R.tiempo_limite_segundos)
@@ -1075,7 +1100,8 @@ def optimize_schedule(req: OptimizeRequest):
                         hay_tol = True
                         cat = "Tolerable" if de <= R.tol_entrada else "No aceptable"
                         icon = "⚠️ " if de <= R.tol_entrada else "🔴"
-                        print(f"{icon} {ndisp(ag)} ({hor_turno_completo(ag)}) — L{v['num']} {v['destino']}: EMB {m2t(v['emb_inicio'])}, entrada {ag['inicio']}+{R.preparacion_entrada}={m2t(disp)}. ❌ {de} min. {cat}.")
+                        _sym = "✅" if cat == "Tolerable" else ("🟡" if cat == "Solo si inevitable" else "🔴")
+                        print(f"{icon} {ndisp(ag)} ({hor_turno_completo(ag)}) — L{v['num']} {v['destino']}: EMB {m2t(v['emb_inicio'])}, entrada {ag['inicio']}+{R.preparacion_entrada}={m2t(disp)}. {_sym} {de} min. {cat}.")
                         _tol_por_vuelo.setdefault(v['num'], []).append(ndisp(ag))
                     if idx == len(vag) - 1:
                         ex = v['std_min'] + 15 - ag['_t_fin']
@@ -1083,7 +1109,8 @@ def optimize_schedule(req: OptimizeRequest):
                             hay_tol = True
                             cat = "Tolerable" if ex <= 5 else "No aceptable"
                             icon = "⚠️ " if ex <= 5 else "🔴"
-                            print(f"{icon} {ndisp(ag)} ({hor_turno_completo(ag)}) — L{v['num']} {v['destino']}: STD {v['std']}+15={m2t(v['std_min']+15)} > {m2t(ag['_t_fin'])}. ❌ {ex} min. {cat}.")
+                            _sym = "✅" if cat == "Tolerable" else ("🟡" if cat == "Solo si inevitable" else "🔴")
+                            print(f"{icon} {ndisp(ag)} ({hor_turno_completo(ag)}) — L{v['num']} {v['destino']}: STD {v['std']}+15={m2t(v['std_min']+15)} > {m2t(ag['_t_fin'])}. {_sym} {ex} min. {cat}.")
                     if idx < len(vag) - 1:
                         sig = vag[idx+1]
                         gr = sig['emb_inicio'] - v['emb_inicio']
@@ -1095,7 +1122,8 @@ def optimize_schedule(req: OptimizeRequest):
                             deficit = gm - gr
                             cat = "Tolerable" if gr >= gt else ("Solo si inevitable" if deficit <= 15 else "No aceptable")
                             icon = "⚠️ " if gr >= gt else ("🟡" if deficit <= 15 else "🔴")
-                            print(f"{icon} {ndisp(ag)} — L{v['num']} {v['destino']} → L{sig['num']} {sig['destino']}: {m2t(v['emb_inicio'])}→{m2t(sig['emb_inicio'])}: {gr} min [{zs}]. ❌ {deficit} min. {cat}.")
+                            _sym = "✅" if cat == "Tolerable" else ("🟡" if cat == "Solo si inevitable" else "🔴")
+                            print(f"{icon} {ndisp(ag)} — L{v['num']} {v['destino']} → L{sig['num']} {sig['destino']}: {m2t(v['emb_inicio'])}→{m2t(sig['emb_inicio'])}: {gr} min [{zs}]. {_sym} {deficit} min. {cat}.")
             # v11.4: banderín cuando un embarque acumula VARIAS tolerancias
             # de entrada (la cláusula del solver intenta evitarlo; si aparece,
             # es que no había alternativa)
