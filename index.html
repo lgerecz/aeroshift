@@ -419,7 +419,7 @@
           <button class="btn-vista active" id="btnVistaVertical" onclick="cambiarVistaParrilla('vertical')">▦ Vertical</button>
           <button class="btn-vista" id="btnVistaHorizontal" onclick="cambiarVistaParrilla('horizontal')">▤ Horizontal</button>
         </span>
-        <button class="btn btn-primary" onclick="abrirInforme()" style="margin-left:10px; height:38px; padding:0 16px; font-size:12px; font-weight:700; background:#989FAF; border:1px solid #989FAF;" onmouseover="this.style.background='#8A93A5'; this.style.borderColor='#8A93A5'" onmouseout="this.style.background='#989FAF'; this.style.borderColor='#989FAF'">📋 Informe</button>
+        <button class="btn btn-primary" onclick="abrirInforme()" style="margin-left:10px; height:38px; padding:0 16px; font-size:12px; font-weight:700; background:#10B981; border:1px solid #10B981;" onmouseover="this.style.background='#059669'; this.style.borderColor='#059669'" onmouseout="this.style.background='#10B981'; this.style.borderColor='#10B981'">📋 Informe</button>
       </div>
 
       <!-- SCHEDULE GRID -->
@@ -818,19 +818,19 @@
 
   <!-- MODAL: INFORME DE GENERACIÓN -->
   <div class="modal-overlay" id="informeModal" onclick="cerrarInforme(event)">
-    <div class="modal" style="width: 780px;" onclick="event.stopPropagation()">
-      <div class="modal-header">
+    <div class="modal" style="width: 780px; display:flex; flex-direction:column; overflow:hidden;" onclick="event.stopPropagation()">
+      <div class="modal-header" style="flex-shrink:0;">
         <h3 style="display:flex; align-items:center; gap:9px; margin:0; color:#fff;">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           Informe de la parrilla generada
         </h3>
         <button class="btn-icon" onclick="cerrarInforme()" aria-label="Cerrar informe">✕</button>
       </div>
-      <div class="modal-body">
-        <div id="informeAviso" style="display:none; background:rgba(245,158,11,0.12); border:1px solid #f59e0b; border-radius:8px; padding:11px 13px; color:#f59e0b; font-size:12px; font-weight:700; margin:0 0 14px;"></div>
-        <pre id="informeTexto" style="margin-top:0; max-height:520px; overflow:auto; overflow-x:hidden; background:#121212; border:1px solid #4a5164; border-radius:8px; padding:14px; font-family:'Consolas','Courier New',monospace; font-size:11px; line-height:1.5; color:#9ca3b4; white-space:pre-wrap; word-break:break-word;"></pre>
+      <div class="modal-body" style="flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column;">
+        <div id="informeAviso" style="display:none; background:rgba(245,158,11,0.12); border:1px solid #f59e0b; border-radius:8px; padding:11px 13px; color:#f59e0b; font-size:12px; font-weight:700; margin:0 0 14px; flex-shrink:0;"></div>
+        <pre id="informeTexto" style="margin-top:0; flex:1; min-height:0; overflow:auto; overflow-x:hidden; background:#121212; border:1px solid #4a5164; border-radius:8px; padding:14px; font-family:'Consolas','Courier New',monospace; font-size:11px; line-height:1.5; color:#9ca3b4; white-space:pre-wrap; word-break:break-word;"></pre>
       </div>
-      <div class="modal-footer">
+      <div class="modal-footer" style="flex-shrink:0;">
         <button class="btn btn-primary" onclick="cerrarInforme()">Cerrar</button>
       </div>
     </div>
@@ -871,6 +871,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=123"></script>
+  <script src="app.js?v=124"></script>
 </body>
 </html>

@@ -864,8 +864,64 @@ function fechaParaArchivo() {
 const SEPARADOR_AGENTES = ' / ';
 const _agCell = f => String(f.agents || '').split(',').map(s => s.trim()).filter(Boolean).join(SEPARADOR_AGENTES);
 
+// v22: envío común del Excel de informes (Descansos/Embarques/Auto Check-In)
+async function descargarExcelInforme(payload) {
+  const backendInput = document.getElementById('backendUrl');
+  const backendUrl = backendInput ? backendInput.value.trim() : 'https://aeroshift-backend.onrender.com';
+  try {
+    const response = await fetch(`${backendUrl}/export-parrilla-xlsx`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) {
+      let mensaje = 'No se pudo generar el archivo Excel.';
+      try { const err = await response.json(); mensaje = err.detail || mensaje; } catch (_) {}
+      throw new Error(mensaje);
+    }
+    const blob = await response.blob();
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const m = disposition.match(/filename="?([^";]+)"?/i);
+    const nombre = m ? m[1] : `informes_${payload.vista}_${fechaParaArchivo()}.xlsx`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nombre;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  } catch (error) {
+    console.error('descargarExcelInforme:', error);
+    alert(error && error.message ? error.message : 'No se pudo generar el archivo Excel.');
+  }
+}
+
 // v8.4: descargar el informe abierto (Descansos/Embarques) tal cual se ve
 async function descargarInformeAbierto() {
+  // v22: la pestaña Auto Check-In descarga LO MISMO que se ve en la pestaña,
+  // con el MISMO formato por bloques que Descansos/Embarques (dos columnas,
+  // A4 vertical: primero la columna izquierda y luego la derecha).
+  if (vistaInformes === 'autocheckin') {
+    const ac = ultimoInforme && ultimoInforme.autocheckin;
+    if (!ac || !Array.isArray(ac.tramos) || !ac.tramos.length) { alert('Aún no hay informe que descargar. Genera la parrilla primero.'); return; }
+    const bloquesAC = ac.tramos.map(tr => {
+      const b = [`${tr.desde} - ${tr.hasta}: ${tr.total} agente${tr.total === 1 ? '' : 's'}`];
+      (tr.descubiertos || []).forEach(d => b.push(`⚠️ ${d.desde} - ${d.hasta} ${d.pct} tramo descubierto.`));
+      (tr.agentes || []).forEach(a => b.push(`${a.nombre}: ${a.intervalos}: ${a.pct}`));
+      if (!tr.agentes || !tr.agentes.length) b.push('Sin agentes disponibles');
+      return b;
+    });
+    return descargarExcelInforme({
+      vista: 'autocheckin',
+      fecha: fechaParaArchivo(),
+      cabecera: ['AUTO CHECK-IN · AGENTES DISPONIBLES POR HORA'],
+      filas: [['AUTO CHECK-IN · AGENTES DISPONIBLES POR HORA']],
+      anchos: [130],
+      pre: [`Ventana operativa: ${ac.ventana.desde} – ${ac.ventana.hasta} · Agentes fuera de embarques en cada tramo: unos descansan, otros podrían reforzar embarques, cubrir otros departamentos o quedarse en auto check-in.`],
+      bloques: bloquesAC
+    });
+  }
   const esDescansos = vistaInformes === 'descansos';
   const seccion = textoSeccionInforme(esDescansos ? 'DESCANSOS' : 'LISTADO POR CANTIDAD DE EMBARQUES');
   // v8.7: descargar EXACTAMENTE lo que se ve (con el orden elegido en el selector)
@@ -902,12 +958,18 @@ async function descargarInformeAbierto() {
     if (/^[^ ]/.test(l)) { cerrarBlk(); pre.push(l); return; }
     if (/^ {2}\S/.test(l) && !/^ {4}/.test(l)) {
       cerrarBlk();
-      let base = t, con = '', n = nActual;
+      // v22: el sufijo « — AUTO CHECK-IN» (los 0 embarques del mostrador)
+      // sale de la línea; sus bloques van bajo la sección «AUTO CHECK-IN».
+      const mAC = t.match(/\s*—\s*AUTO CHECK-IN\s*$/);
+      const esAC = !!mAC;
+      const tSin = mAC ? t.slice(0, mAC.index) : t;
+      let base = tSin, con = '', n = nActual;
       // orden alfabético/entrada: «NOMBRE (…) — N embarques, con/siempre con …» (v8.17)
-      const mE = t.match(/^(.*?\))\s*—\s*(\d+)\s+embarques?(?:,\s*((?:siempre\s+)?con\b.*))?$/);
+      const mE = tSin.match(/^(.*?\))\s*—\s*(\d+)\s+embarques?(?:,\s*((?:siempre\s+)?con\b.*))?$/);
       if (mE) { base = mE[1]; n = parseInt(mE[2], 10) || 0; con = mE[3] || ''; }
-      else { const mC = t.match(/^(.*?),\s*((?:siempre\s+)?con\b.*)$/); if (mC) { base = mC[1]; con = mC[2]; } }
+      else { const mC = tSin.match(/^(.*?),\s*((?:siempre\s+)?con\b.*)$/); if (mC) { base = mC[1]; con = mC[2]; } }
       blk = [`${n} embarque${n === 1 ? '' : 's'}: ${base}`];
+      if (esAC) blk.ac = true;
       if (con) blk.push(con.charAt(0).toUpperCase() + con.slice(1));
       nDe.push(n);
       return;
@@ -932,9 +994,16 @@ async function descargarInformeAbierto() {
       a = b;
     }
   }
+  // v22: fila de sección «AUTO CHECK-IN» antes de sus bloques (solo en el
+  // orden por defecto, donde quedan contiguos al final). El marcador «## …»
+  // lo imprime el servidor a ancho completo, sin pareja, en negrita.
+  if (!esDescansos && ordenEmbarques === 'embarques') {
+    const iAC = bloques.findIndex(b => b.ac);
+    if (iAC >= 0) bloques.splice(iAC, 0, ['## AUTO CHECK-IN']);
+  }
   if (!contenido) { alert('Aún no hay informe que descargar. Genera la parrilla primero.'); return; }
   const titulo = esDescansos ? 'DESCANSOS DEL DÍA · DETALLE POR AGENTE' : 'LISTADO POR CANTIDAD DE EMBARQUES';
-  const payload = {
+  return descargarExcelInforme({
     vista: vistaInformes,
     fecha: fechaParaArchivo(),
     cabecera: [titulo],
@@ -942,36 +1011,7 @@ async function descargarInformeAbierto() {
     anchos: [130],
     pre,
     bloques
-  };
-  const backendInput = document.getElementById('backendUrl');
-  const backendUrl = backendInput ? backendInput.value.trim() : 'https://aeroshift-backend.onrender.com';
-  try {
-    const response = await fetch(`${backendUrl}/export-parrilla-xlsx`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (!response.ok) {
-      let mensaje = 'No se pudo generar el archivo Excel.';
-      try { const err = await response.json(); mensaje = err.detail || mensaje; } catch (_) {}
-      throw new Error(mensaje);
-    }
-    const blob = await response.blob();
-    const disposition = response.headers.get('Content-Disposition') || '';
-    const m = disposition.match(/filename="?([^";]+)"?/i);
-    const nombre = m ? m[1] : `informes_${vistaInformes}_${fechaParaArchivo()}.xlsx`;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = nombre;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-  } catch (error) {
-    console.error('descargarInformeAbierto:', error);
-    alert(error && error.message ? error.message : 'No se pudo generar el archivo Excel.');
-  }
+  });
 }
 
 // v8.4: orden del panel Descansos (sin cambiar el formato: se reordenan los

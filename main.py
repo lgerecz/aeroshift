@@ -1114,14 +1114,17 @@ def optimize_schedule(req: OptimizeRequest):
                 print("\n── EXCLUIDOS HOY (INFORMATIVO · MANTIENEN DESCANSOS)")
                 for a in excluidos_hoy:
                     linea_persona(a)
-            # v20: cobertura = el personal marcado para OTROS DEPARTAMENTOS por
-            # su rol (LL, OPS, TKT), con desglose — no la marca técnica de
-            # «solo cobertura» que nadie usa.
-            _depts20 = [a for a in AGENTES if get_base_role(a['rol']) in ROLES_OPERATIVOS]
+            # v22: cobertura = la gente que ELLA MARCA con especialidad de
+            # cobertura (casillas OPS/TKT/LL del agente → espec), con
+            # desglose. Los roles LL/OPS/TKT que vienen del cuadrante son
+            # personal del propio departamento — NO son cobertura.
+            _depts20 = [a for a in AGENTES if a.get('espec')]
             _depts_cnt = {}
             for a in _depts20:
-                _b = get_base_role(a['rol'])
-                _depts_cnt[_b] = _depts_cnt.get(_b, 0) + 1
+                for _d in a['espec']:
+                    _d = str(_d).upper().strip()
+                    if _d in ROLES_OPERATIVOS:
+                        _depts_cnt[_d] = _depts_cnt.get(_d, 0) + 1
             _depts_s = ' · '.join(f"{_d}: {_depts_cnt[_d]}" for _d in ('LL', 'OPS', 'TKT') if _d in _depts_cnt)
             print(f"\n  Total nómina: {len(AGENTES)} · CSA embarcan: {len(activos)} · CSA Cobertura: {len(_depts20)}" + (f" ({_depts_s})" if _depts_s else "") + f" · Ausentes: {len(ausentes)} · Excluidos: {len(excluidos_hoy)}")
             _modo_extra = ''
@@ -1960,10 +1963,10 @@ def export_parrilla_xlsx(payload: Dict[str, Any] = Body(...)):
             raise HTTPException(status_code=400, detail="No hay datos de la parrilla para descargar.")
 
         vista = str(payload.get("vista") or "vertical").lower().strip()
-        if vista not in {"vertical", "horizontal", "descansos", "embarques"}:
+        if vista not in {"vertical", "horizontal", "descansos", "embarques", "autocheckin"}:
             vista = "vertical"
         fecha = re.sub(r"[^0-9A-Za-z_-]+", "-", str(payload.get("fecha") or "")).strip("-") or "sin-fecha"
-        prefijo = "informes" if vista in {"descansos", "embarques"} else "parrilla"
+        prefijo = "informes" if vista in {"descansos", "embarques", "autocheckin"} else "parrilla"
         filename = f"{prefijo}_{vista}_{fecha}.xlsx"
 
         wb = openpyxl.Workbook()
@@ -1977,7 +1980,7 @@ def export_parrilla_xlsx(payload: Dict[str, Any] = Body(...)):
             celda.fill = fill_cabecera
             celda.font = font_cabecera
             celda.alignment = Alignment(horizontal="center", vertical="center")
-        if vista in {"descansos", "embarques"}:
+        if vista in {"descansos", "embarques", "autocheckin"}:
             # v8.5: los informes se imprimen en DOS columnas A4 (letra 9 y
             # ajuste al ancho) → la mitad de hojas y sin páginas en blanco.
             from openpyxl.worksheet.properties import PageSetupProperties
@@ -2031,7 +2034,21 @@ def export_parrilla_xlsx(payload: Dict[str, Any] = Body(...)):
                 i = 0
                 while i < len(bloques):
                     izq = bloques[i]
+                    # v22: marcador de sección «## TÍTULO» — fila a ancho
+                    # completo (columna izquierda, negrita) que NO consume
+                    # pareja; debajo sigue el apareo normal.
+                    if izq and izq[0].startswith('##'):
+                        _sec = izq[0][2:].strip()
+                        if _sec:
+                            ws.cell(row=r, column=1, value=_sec).font = fuente_nombre
+                        r += 1
+                        i += 1
+                        continue
                     der = bloques[i + 1] if i + 1 < len(bloques) else None
+                    _der_marca = False
+                    if der and der[0].startswith('##'):
+                        der = None
+                        _der_marca = True
                     fila_ini = r
                     for j, linea in enumerate(izq):
                         if linea.strip():
@@ -2041,7 +2058,7 @@ def export_parrilla_xlsx(payload: Dict[str, Any] = Body(...)):
                             if linea.strip():
                                 _linea_informe(ws.cell(row=fila_ini + j, column=3, value=linea), linea, j == 0)
                     r = fila_ini + max(len(izq), len(der) if der else 0) + 1
-                    i += 2
+                    i += 1 if _der_marca else 2
             else:
                 # v8.7: lectura en ZIGZAG (retrocompatibilidad)
                 for i, linea in enumerate(lineas):
@@ -2081,7 +2098,7 @@ def export_parrilla_xlsx(payload: Dict[str, Any] = Body(...)):
                         # v9.2: letra normal Calibri 10 (la 9 de la 8.18 se
                         # quedaba pequeña; el escalado de impresión es aparte)
                         celda.font = Font(size=10)
-        es_informe = vista in {"descansos", "embarques"}
+        es_informe = vista in {"descansos", "embarques", "autocheckin"}
         for par in ([] if es_informe else (payload.get("resaltados") or [])):
             try:
                 celda = ws.cell(row=int(par[0]), column=int(par[1]))
