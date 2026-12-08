@@ -411,7 +411,7 @@
         <button class="btn-vista" id="btnVistaDescansos" onclick="cambiarVistaInformes('descansos')">😴 Descansos</button>
         <button class="btn-vista" id="btnVistaEmbarques" onclick="cambiarVistaInformes('embarques')">✈️ Embarques</button>
         <button class="btn-vista" id="btnVistaAutoCheckin" onclick="cambiarVistaInformes('autocheckin')">🛄 Auto Check-In</button>
-          <button onclick="descargarParrilla()" aria-label="Descargar en Excel lo que estés viendo" style="position:absolute; left:50%; transform:translateX(-50%); background: #378add; border: 1px solid #378add; color: #ffffff; width: 114px; height: 38px; padding: 0; border-radius: 4px; cursor: pointer; font-size: 22px; line-height: 1; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; font-weight: 700; display: flex; align-items: center; justify-content: center; transition: all 0.15s; margin: 0; z-index: 5;" onmouseover="this.style.background='#1e70c5'; this.style.color='#fff'; this.style.borderColor='#1e70c5'; this.style.transform='translateX(-50%) translateY(-1px)'" onmouseout="this.style.background='#378add'; this.style.color='#fff'; this.style.borderColor='#378add'; this.style.transform='translateX(-50%)'">
+          <button onclick="descargarParrilla()" aria-label="Descargar en Excel lo que estés viendo" style="position:absolute; left:50%; transform:translateX(-50%); background: #10B981; border: 1px solid #10B981; color: #ffffff; width: 114px; height: 38px; padding: 0; border-radius: 4px; cursor: pointer; font-size: 22px; line-height: 1; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; font-weight: 700; display: flex; align-items: center; justify-content: center; transition: all 0.15s; margin: 0; z-index: 5;" onmouseover="this.style.background='#059669'; this.style.color='#fff'; this.style.borderColor='#059669'; this.style.transform='translateX(-50%) translateY(-1px)'" onmouseout="this.style.background='#10B981'; this.style.color='#fff'; this.style.borderColor='#10B981'; this.style.transform='translateX(-50%)'">
             ⇩
           </button>
         <span style="margin-left:auto; display:flex; align-items:center; gap:6px;">
@@ -419,7 +419,7 @@
           <button class="btn-vista active" id="btnVistaVertical" onclick="cambiarVistaParrilla('vertical')">▦ Vertical</button>
           <button class="btn-vista" id="btnVistaHorizontal" onclick="cambiarVistaParrilla('horizontal')">▤ Horizontal</button>
         </span>
-        <button class="btn btn-primary" onclick="abrirInforme()" style="margin-left:10px; height:38px; padding:0 16px; font-size:12px; font-weight:700;">📋 Informe</button>
+        <button class="btn btn-primary" onclick="abrirInforme()" style="margin-left:10px; height:38px; padding:0 16px; font-size:12px; font-weight:700; background:#989FAF; border:1px solid #989FAF;" onmouseover="this.style.background='#8A93A5'; this.style.borderColor='#8A93A5'" onmouseout="this.style.background='#989FAF'; this.style.borderColor='#989FAF'">📋 Informe</button>
       </div>
 
       <!-- SCHEDULE GRID -->
@@ -671,10 +671,10 @@
           <div style="height:14px;"></div>
           <label class="reg-label" for="regCriterioParejas">Formación de parejas</label>
           <select id="regCriterioParejas" class="reg-select">
-            <option value="libre" selected>Múltiples</option>
-            <option value="fijas">Fijas</option>
+            <option value="fijas" selected>Fijas</option>
+            <option value="libre">Múltiples</option>
           </select>
-          <p class="reg-nota" style="margin:6px 0px 0px 0px;">Múltiples: mezcla según el día.<br>Fijas: parejas estables siempre que ambas estén disponibles.</p>
+          <p class="reg-nota" style="margin:6px 0px 0px 0px;">Fijas: parejas estables siempre que ambas estén disponibles.<br>Múltiples: mezcla según el día.</p>
           <label class="reg-label" for="regCriterioOrden" style="margin-top:14px;">Orden de embarque</label>
           <select id="regCriterioOrden" class="reg-select">
             <option value="libre" selected>Libre</option>
@@ -828,7 +828,7 @@
       </div>
       <div class="modal-body">
         <div id="informeAviso" style="display:none; background:rgba(245,158,11,0.12); border:1px solid #f59e0b; border-radius:8px; padding:11px 13px; color:#f59e0b; font-size:12px; font-weight:700; margin:0 0 14px;"></div>
-        <pre id="informeTexto" style="margin-top:0; max-height:520px; overflow:auto; background:#121212; border:1px solid #4a5164; border-radius:8px; padding:14px; font-family:'Consolas','Courier New',monospace; font-size:11px; line-height:1.5; color:#9ca3b4; white-space:pre;"></pre>
+        <pre id="informeTexto" style="margin-top:0; max-height:520px; overflow:auto; overflow-x:hidden; background:#121212; border:1px solid #4a5164; border-radius:8px; padding:14px; font-family:'Consolas','Courier New',monospace; font-size:11px; line-height:1.5; color:#9ca3b4; white-space:pre-wrap; word-break:break-word;"></pre>
       </div>
       <div class="modal-footer">
         <button class="btn btn-primary" onclick="cerrarInforme()">Cerrar</button>
@@ -871,6 +871,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=121"></script>
+  <script src="app.js?v=123"></script>
 </body>
 </html>

@@ -632,6 +632,33 @@ def optimize_schedule(req: OptimizeRequest):
     # estricto no sale, se genera la parrilla igualmente marcando los
     # vuelos bajo mínimo (el vuelo manda, PSM honesto) en vez de dejar
     # al usuario sin nada con un «cuadrante no viable».
+    # v19: TRAMOS DESCUBIERTOS DEL AUTO CHECK-IN — la ventana ocupada de cada
+    # vuelo es [EMB−preparacion_entrada, STD+cobertura_duracion] (los tiempos
+    # de los parámetros de validación; la escalera NO los relaja). Todo tramo
+    # descubierto cae SIEMPRE dentro de la ventana ocupada de algún vuelo,
+    # así que basta con exigir ≥1 agente disponible para el mostrador durante
+    # la ventana de CADA vuelo. Disponible para el mostrador = con turno que
+    # cubra la ventana y sin ningún vuelo cuya ventana se solape con ella.
+    # Los excluidos del cuadrante y los de solo cobertura están SIEMPRE en el
+    # mostrador y cubren las ventanas que pisan su turno.
+    _prep19 = _reglas_pedidas.preparacion_entrada
+    _cob19 = _reglas_pedidas.cobertura_duracion
+    _busy19 = [(v['emb_inicio'] - _prep19, v['std_min'] + _cob19) for v in VUELOS]
+    _siempre_libres19 = [a for a in AGENTES
+                         if (a['excluir'] and not no_cuenta_descanso(a['rol'])) or a.get('excluir_embarque')]
+    _desk_target = []
+    _desk_cands = []
+    _desk_overlap = []
+    for vi in range(V):
+        _bs, _be = _busy19[vi]
+        _pre_n = sum(1 for a in _siempre_libres19 if a['_t_ini'] <= _be and a['_t_fin'] >= _bs)
+        _desk_target.append(max(0, 1 - _pre_n))
+        _desk_overlap.append(
+            [vj for vj in range(V) if vj != vi and _busy19[vj][0] < _be and _busy19[vj][1] > _bs]
+        )
+        _cands = [ai for ai, ag in enumerate(activos) if ag['_t_ini'] <= _bs and ag['_t_fin'] >= _be]
+        _desk_cands.append(_cands)
+
     _extras = [0, 5, 10, 15, -1]
     for _extra in _extras:
         tolerar = (_extra == -1)
@@ -916,17 +943,39 @@ def optimize_schedule(req: OptimizeRequest):
         _ac_pen_total = ((_ac_pen * sum(_ac_slacks) if _ac_slacks else 0)
                           + _ac_y_pen * sum(y_ac.values()))
 
-        # v18: desempate hacia el EMBARQUE — un agente activo SIN vuelos (que
-        # no esté en el mostrador por auto check-in, que ya tiene su coste
-        # propio) cuesta 2: si dos cuadrantes empatan, gana el que deje
-        # menos gente «sin embarques» (los embarques tienen prioridad).
+        # v19: MOSTRADOR NUNCA VACÍO (soft, pen 500 por vuelo descubierto): por
+        # ENCIMA de estabilidad de zona (300), parejas fijas (120) y orden (1) —
+        # el motor puede apartarse de FIFO o de las parejas si así evita dejar
+        # el auto check-in sin nadie — y por DEBAJO de todas las reglas de
+        # tiempo (1e6/100k/1000): los tiempos siguen mandando.
+        _desk_pen = 500
+        _desk_slacks = []
+        for vi in range(V):
+            if _desk_target[vi] <= 0 or not _desk_cands[vi]:
+                continue
+            _aways = []
+            for ai in _desk_cands[vi]:
+                _aw = model.NewBoolVar(f'dsk_{ai}_{vi}')
+                for vj in _desk_overlap[vi]:
+                    model.Add(_aw >= x[ai][vj])
+                _aways.append(_aw)
+            _dsl = model.NewIntVar(0, len(_aways), f'dsl_{vi}')
+            model.Add(sum(_aways) <= len(_aways) - 1 + _dsl)
+            _desk_slacks.append(_dsl)
+        _desk_pen_total = _desk_pen * sum(_desk_slacks) if _desk_slacks else 0
+
+        # v18/v19: desempate hacia el EMBARQUE — un agente activo SIN vuelos
+        # (que no esté en el mostrador por auto check-in, que ya tiene su
+        # coste propio) cuesta 10: si dos cuadrantes EMPATAN, gana el que
+        # deje menos gente «sin embarques» (los embarques tienen prioridad).
+        # Peso 10: decide empates sin competir con zona (300) ni parejas (120).
         _term_idle = 0
         for _ia in range(A):
             if _ia in y_ac:
                 continue
             _idle18 = model.NewBoolVar(f'idle_{_ia}')
             model.Add(_idle18 >= 1 - sum(x[_ia][_vi] for _vi in range(V)))
-            _term_idle += 2 * _idle18
+            _term_idle += 10 * _idle18
 
         # v11.4: NO DOS TOLERANCIAS DE ENTRADA EN EL MISMO EMBARQUE — en cada
         # vuelo, como mucho UN agente puede entrar «con tolerancia» (su margen
@@ -968,7 +1017,7 @@ def optimize_schedule(req: OptimizeRequest):
         # de agentes, que son muchos)
         _cob_pen = _pen_cob * sum(cob_slacks)
         if tolerar:
-            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total + _term_zona + _term_idle)
+            model.Minimize(1_000_000 * sum(slacks if slacks else []) + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total + _term_zona + _term_idle + _desk_pen_total)
         elif MODO == 'EQUILIBRADO':
             max_c = model.NewIntVar(0, V, 'mc')
             min_c = model.NewIntVar(0, V, 'nc')
@@ -976,9 +1025,9 @@ def optimize_schedule(req: OptimizeRequest):
             model.AddMinEquality(min_c, carga_ag)
             diff = model.NewIntVar(0, V, 'd')
             model.Add(diff == max_c - min_c)
-            model.Minimize(_escala_diff * diff + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total + _term_zona + _term_idle)
+            model.Minimize(_escala_diff * diff + _cob_pen + _tol_par_pen + _term_orden + _term_par + _ac_pen_total + _term_zona + _term_idle + _desk_pen_total)
         elif MODO == 'PROPORCIONAL':
-            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _tol_par_pen - _term_orden - _term_par - _ac_pen_total - _term_zona - _term_idle)
+            model.Maximize(sum(x[ai][vi]*activos[ai]['_jornada'] for ai in range(A) for vi in range(V)) - _cob_pen - _tol_par_pen - _term_orden - _term_par - _ac_pen_total - _term_zona - _term_idle - _desk_pen_total)
 
         # Solve model
         solver.parameters.max_time_in_seconds = float(R.tiempo_limite_segundos)
@@ -1065,8 +1114,16 @@ def optimize_schedule(req: OptimizeRequest):
                 print("\n── EXCLUIDOS HOY (INFORMATIVO · MANTIENEN DESCANSOS)")
                 for a in excluidos_hoy:
                     linea_persona(a)
-            n_excluir_emb = sum(1 for a in AGENTES if a.get('excluir_embarque') and not a['excluir'])
-            print(f"\n  Total nómina: {len(AGENTES)} · CSA embarcan: {len(activos)} · Cobertura: {n_excluir_emb} · Ausentes: {len(ausentes)} · Excluidos: {len(excluidos_hoy)}")
+            # v20: cobertura = el personal marcado para OTROS DEPARTAMENTOS por
+            # su rol (LL, OPS, TKT), con desglose — no la marca técnica de
+            # «solo cobertura» que nadie usa.
+            _depts20 = [a for a in AGENTES if get_base_role(a['rol']) in ROLES_OPERATIVOS]
+            _depts_cnt = {}
+            for a in _depts20:
+                _b = get_base_role(a['rol'])
+                _depts_cnt[_b] = _depts_cnt.get(_b, 0) + 1
+            _depts_s = ' · '.join(f"{_d}: {_depts_cnt[_d]}" for _d in ('LL', 'OPS', 'TKT') if _d in _depts_cnt)
+            print(f"\n  Total nómina: {len(AGENTES)} · CSA embarcan: {len(activos)} · CSA Cobertura: {len(_depts20)}" + (f" ({_depts_s})" if _depts_s else "") + f" · Ausentes: {len(ausentes)} · Excluidos: {len(excluidos_hoy)}")
             _modo_extra = ''
             if _criterio_orden != 'libre':
                 _modo_extra += " · orden: " + ("FIFO (primero en entrar)" if _criterio_orden == 'fifo' else "justo a tiempo")
@@ -1503,18 +1560,51 @@ def optimize_schedule(req: OptimizeRequest):
                             _pct_s = f"{round(_pct)}%"
                         else:
                             _pct_s = f"{_pct:.2f}".replace('.', ',') + '%'
+                        # v19: el descanso corresponde A PARTIR DE LA MITAD DE
+                        # JORNADA (como la pestaña Descansos): ⏳ solo en el
+                        # tramo que contiene la mitad del turno del agente.
                         _lineas.append({
                             'nombre': ag['nombre'],
                             'intervalos': ' + '.join(f"{_hhmm18(_s)} - {_hhmm18(_e)}" for _s, _e in _pzs),
                             'pct': _pct_s,
                             'descanso': bool(ag['_jornada'] >= R.descanso_recomendable_jornada
-                                             and _mins >= R.ventana_reporte_min),
+                                             and _a0 <= ag['_midpoint'] < _a1),
                             'cubre': bool(ag['espec']),
                         })
                     _lineas.sort(key=lambda r: (r['intervalos'], r['nombre']))
+                    # v19: sub-tramos del tramo SIN NINGÚN agente disponible
+                    # (mostrador descubierto): complemento de la unión de los
+                    # intervalos de todos los agentes.
+                    _todas = sorted((max(_s, _a0), min(_e, _a1))
+                                    for ag in todos_csa
+                                    for _s, _e in _ivs18(ag)
+                                    if min(_e, _a1) > max(_s, _a0))
+                    _cub = []
+                    for _s, _e in _todas:
+                        if _cub and _s <= _cub[-1][1]:
+                            _cub[-1] = (_cub[-1][0], max(_cub[-1][1], _e))
+                        else:
+                            _cub.append((_s, _e))
+                    _desc = []
+                    _cur = _a0
+                    for _s, _e in _cub:
+                        if _s > _cur:
+                            _desc.append((_cur, _s))
+                        _cur = max(_cur, _e)
+                    if _cur < _a1:
+                        _desc.append((_cur, _a1))
+                    _desc_out = []
+                    for _s, _e in _desc:
+                        _dpct = 100.0 * (_e - _s) / (_a1 - _a0)
+                        if abs(_dpct - round(_dpct)) < 0.005:
+                            _dpct_s = f"{round(_dpct)}%"
+                        else:
+                            _dpct_s = f"{_dpct:.2f}".replace('.', ',') + '%'
+                        _desc_out.append({'desde': _hhmm18(_s), 'hasta': _hhmm18(_e), 'pct': _dpct_s})
                     _tramos18.append({
                         'desde': _hhmm18(_a0), 'hasta': _hhmm18(_a1),
                         'total': len(_lineas), 'agentes': _lineas,
+                        'descubiertos': _desc_out,
                     })
                 _autocheckin_tramos = {
                     'ventana': {'desde': _hhmm18(_w0), 'hasta': _hhmm18(_w1)},
