@@ -616,13 +616,14 @@ def optimize_schedule(req: OptimizeRequest):
         'justo': lambda ai: (A - 1 - _rank_entrada[ai]),
     }.get(_criterio_orden)
     _pen_orden = 1        # por escalón de orden: desempate puro, nunca altera la carga
-    _pen_par_fija = 120   # por pareja rota en un vuelo (bajo el veto de tolerancias 1000)
+    _PAIR_KEEP20 = 500    # v20: pareja FORMADA que se separa en un vuelo (solo cede ante los tiempos)
+    _PAIR_R20 = 100       # v20: incentivo por formar cada pareja compatible
     # v12.5: con criterios activos, el equilibrio se pondera x100 para que la
     # estrategia SIGA mandando sobre las preferencias (con 'libre' todo queda igual)
     _escala_diff = 100 if (_coste_orden or _criterio_par == 'fijas') else 1
     # v12.8: ventana del auto check-in = primera OP (STD−180) → último CP (STD−60)
     _ac_X = max(0, int(R.agentes_autocheckin))
-    _ac_pen = 500        # v17: por debajo de TODAS las reglas de tiempo (1e6/100k/1000):
+    _ac_pen = 250        # v20: por debajo de las parejas (500) y de la zona (300); por encima solo del mostrador:
     _ac_y_pen = 1        # v17: los tiempos y las tolerancias mandan; la cuota es orientativa y
                          # se cubre con el mínimo de personal (primero quien no puede volar)
     _ac_op = min(v['std_min'] - 180 for v in VUELOS)
@@ -683,21 +684,13 @@ def optimize_schedule(req: OptimizeRequest):
         if _coste_orden:
             _term_orden = _pen_orden * sum(_coste_orden(ai) * x[ai][vi]
                                            for ai in range(A) for vi in range(V))
+        # v20: _term_par se construye tras el bucle de disponibilidad (ahí se
+        # sabe qué vuelos puede hacer cada agente, base de la compatibilidad).
         _term_par = 0
-        if _criterio_par == 'fijas':
-            _par_terms = []
-            for _pi in range(0, A - 1, 2):
-                _p, _q = _orden_entrada[_pi], _orden_entrada[_pi + 1]
-                for vi in range(V):
-                    _t = model.NewIntVar(0, 1, f'par_{_p}_{_q}_{vi}')
-                    model.Add(_t >= x[_p][vi] - x[_q][vi])
-                    model.Add(_t >= x[_q][vi] - x[_p][vi])
-                    _par_terms.append(_t)
-            _term_par = _pen_par_fija * sum(_par_terms)
-        # v17: ESTABILIDAD DE ZONA (orientativa, pen 300): un agente embarca
-        # de preferencia en una sola zona durante el día y solo cambia de
-        # zona si es inevitable. Por debajo de las reglas de tiempo
-        # (1e6/100k/1000) y por encima de parejas fijas (120).
+        # v17/v20: ESTABILIDAD DE ZONA (orientativa, pen 300): un agente
+        # embarca de preferencia en una sola zona durante el día y solo
+        # cambia de zona si es inevitable. Por debajo de las reglas de
+        # tiempo (1e6/100k/1000) y de las parejas fijas (500).
         _zona_pen = 300
         _zonas_lista = sorted({v['zona'] for v in VUELOS})
         _zona_idx = [_zonas_lista.index(v['zona']) for v in VUELOS]
@@ -735,6 +728,10 @@ def optimize_schedule(req: OptimizeRequest):
                 else:
                     model.Add(total == v['agentes_req'])
 
+        # v20: vuelos POSIBLES de cada agente (tras el veto de ventanas y
+        # solapamientos) — base de la compatibilidad de parejas.
+        _posibles20 = [set() for _ in range(A)]
+
         # Constraint: Availability bounds & double blocks
         for ai, ag in enumerate(activos):
             disp_desde = ag['_t_ini'] + R.preparacion_entrada - TOL_ENT
@@ -765,6 +762,41 @@ def optimize_schedule(req: OptimizeRequest):
                             break
                 if overlap:
                     model.Add(x[ai][vi] == 0)
+                else:
+                    _posibles20[ai].add(vi)
+
+        # v20: FORMACIÓN DE PAREJAS — si el criterio es «fijas», EL MOTOR ELIGE
+        # las parejas: solo entre agentes compatibles (que puedan compartir al
+        # menos un vuelo según sus ventanas) y cada agente como mucho en una
+        # pareja. Una pareja formada va DE LA MANO: separarse en un vuelo cuesta
+        # 500 — por debajo solo de los tiempos. El incentivo de 100 por pareja
+        # creada hace que se formen las que pueden volar juntas y NO se formen
+        # las que obligarían a separaciones. Con «múltiples» no hay parejas
+        # (mezcla libre). El orden (FIFO/justo, peso 1) va SIEMPRE después de
+        # las parejas; «libre» no añade ningún sesgo de orden.
+        if _criterio_par == 'fijas':
+            _par_terms = []
+            _ms_de = [[] for _ in range(A)]
+            for _p in range(A):
+                for _q in range(_p + 1, A):
+                    _comunes = sorted(_posibles20[_p] & _posibles20[_q])
+                    if not _comunes:
+                        continue
+                    _m = model.NewBoolVar(f'pm_{_p}_{_q}')
+                    _ms_de[_p].append(_m)
+                    _ms_de[_q].append(_m)
+                    _par_terms.append(-_PAIR_R20 * _m)
+                    for vi in _comunes:
+                        # SOLO aplica a parejas FORMADAS (con m=0 las x quedan libres)
+                        _sep = model.NewIntVar(0, 1, f'ps_{_p}_{_q}_{vi}')
+                        model.Add(_sep >= x[_p][vi] - x[_q][vi]).OnlyEnforceIf(_m)
+                        model.Add(_sep >= x[_q][vi] - x[_p][vi]).OnlyEnforceIf(_m)
+                        _par_terms.append(_PAIR_KEEP20 * _sep)
+            for _p in range(A):
+                if len(_ms_de[_p]) > 1:
+                    model.Add(sum(_ms_de[_p]) <= 1)
+            if _par_terms:
+                _term_par = sum(_par_terms)
 
         # Constraint: No overlapping flights (simultaneous flights)
         for ai in range(A):
@@ -943,12 +975,13 @@ def optimize_schedule(req: OptimizeRequest):
         _ac_pen_total = ((_ac_pen * sum(_ac_slacks) if _ac_slacks else 0)
                           + _ac_y_pen * sum(y_ac.values()))
 
-        # v19: MOSTRADOR NUNCA VACÍO (soft, pen 500 por vuelo descubierto): por
-        # ENCIMA de estabilidad de zona (300), parejas fijas (120) y orden (1) —
-        # el motor puede apartarse de FIFO o de las parejas si así evita dejar
-        # el auto check-in sin nadie — y por DEBAJO de todas las reglas de
-        # tiempo (1e6/100k/1000): los tiempos siguen mandando.
-        _desk_pen = 500
+        # v19/v20: MOSTRADOR NUNCA VACÍO (soft, pen 150 por vuelo descubierto):
+        # preferencia suave — si con el personal del día no se puede cubrir una
+        # franja (p. ej. 4 personas para los dos primeros embarques), queda
+        # descubierto y la pestaña lo avisa con ⚠️. Por debajo de las parejas
+        # (500), la zona (300) y la cuota orientativa (250); muy por debajo de
+        # las reglas de tiempo (1e6/100k/1000).
+        _desk_pen = 150
         _desk_slacks = []
         for vi in range(V):
             if _desk_target[vi] <= 0 or not _desk_cands[vi]:
@@ -1114,8 +1147,16 @@ def optimize_schedule(req: OptimizeRequest):
                 print("\n── EXCLUIDOS HOY (INFORMATIVO · MANTIENEN DESCANSOS)")
                 for a in excluidos_hoy:
                     linea_persona(a)
-            n_excluir_emb = sum(1 for a in AGENTES if a.get('excluir_embarque') and not a['excluir'])
-            print(f"\n  Total nómina: {len(AGENTES)} · CSA embarcan: {len(activos)} · Cobertura: {n_excluir_emb} · Ausentes: {len(ausentes)} · Excluidos: {len(excluidos_hoy)}")
+            # v20: cobertura = el personal marcado para OTROS DEPARTAMENTOS por
+            # su rol (LL, OPS, TKT), con desglose — no la marca técnica de
+            # «solo cobertura» que nadie usa.
+            _depts20 = [a for a in AGENTES if get_base_role(a['rol']) in ROLES_OPERATIVOS]
+            _depts_cnt = {}
+            for a in _depts20:
+                _b = get_base_role(a['rol'])
+                _depts_cnt[_b] = _depts_cnt.get(_b, 0) + 1
+            _depts_s = ' · '.join(f"{_d}: {_depts_cnt[_d]}" for _d in ('LL', 'OPS', 'TKT') if _d in _depts_cnt)
+            print(f"\n  Total nómina: {len(AGENTES)} · CSA embarcan: {len(activos)} · CSA Cobertura: {len(_depts20)}" + (f" ({_depts_s})" if _depts_s else "") + f" · Ausentes: {len(ausentes)} · Excluidos: {len(excluidos_hoy)}")
             _modo_extra = ''
             if _criterio_orden != 'libre':
                 _modo_extra += " · orden: " + ("FIFO (primero en entrar)" if _criterio_orden == 'fifo' else "justo a tiempo")
