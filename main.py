@@ -1132,10 +1132,6 @@ def optimize_schedule(req: OptimizeRequest):
                 _modo_extra += " · orden: " + ("FIFO (primero en entrar)" if _criterio_orden == 'fifo' else "justo a tiempo")
             if _criterio_par == 'fijas':
                 _modo_extra += " · parejas: fijas por entrada"
-            if _ac_X > 0:
-                _ac_total = len(_ac_elegidos) + sum(1 for a in AGENTES if a['excluir'] and not es_ausente(a))
-                _modo_extra += (f" · auto check-in: {_ac_total} agentes en mostrador"
-                                f" (orientativo {_ac_X}, ventana {m2t(_ac_op)}–{m2t(_ac_cl)})")
             print(f"  Modo: {MODO}{_modo_extra}"); print("─"*72)
 
             # ─────────────────────────────────────────────────────────────

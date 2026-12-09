@@ -918,7 +918,7 @@ async function descargarInformeAbierto() {
       cabecera: ['AUTO CHECK-IN · AGENTES DISPONIBLES POR HORA'],
       filas: [['AUTO CHECK-IN · AGENTES DISPONIBLES POR HORA']],
       anchos: [130],
-      pre: [`Ventana operativa: ${ac.ventana.desde} – ${ac.ventana.hasta} · Agentes fuera de embarques en cada tramo: unos descansan, otros podrían reforzar embarques, cubrir otros departamentos o quedarse en auto check-in.`],
+      pre: [`Ventana operativa: ${ac.ventana.desde} – ${ac.ventana.hasta} · Agentes fuera de embarques en cada tramo.`],
       bloques: bloquesAC
     });
   }
@@ -1413,7 +1413,7 @@ function renderAutoCheckinPane(ac) {
     return '<div style="color:#6b7280; font-size:12.5px;">Aún no hay informe. Genera la parrilla y esta vista mostrará, hora a hora, los agentes disponibles para auto check-in.</div>';
   }
   const leyenda = '<div style="color:#9CA3B4; font-size:12px; margin-bottom:6px;">' +
-    `Ventana operativa: ${escapeHtml(ac.ventana.desde)} – ${escapeHtml(ac.ventana.hasta)} · Agentes fuera de embarques en cada tramo: unos descansan, otros podrían reforzar embarques, cubrir otros departamentos o quedarse en auto check-in.` +
+    `Ventana operativa: ${escapeHtml(ac.ventana.desde)} – ${escapeHtml(ac.ventana.hasta)} · Agentes fuera de embarques en cada tramo.` +
     '</div>';
   const bloques = ac.tramos.map(tr => {
     // v19: alertas de tramo descubierto (sin nadie en el mostrador) justo
