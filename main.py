@@ -1128,10 +1128,11 @@ def optimize_schedule(req: OptimizeRequest):
             _depts_s = ' · '.join(f"{_d}: {_depts_cnt[_d]}" for _d in ('LL', 'OPS', 'TKT') if _d in _depts_cnt)
             print(f"\n  Total nómina: {len(AGENTES)} · CSA embarcan: {len(activos)} · CSA Cobertura: {len(_depts20)}" + (f" ({_depts_s})" if _depts_s else "") + f" · Ausentes: {len(ausentes)} · Excluidos: {len(excluidos_hoy)}")
             _modo_extra = ''
-            if _criterio_orden != 'libre':
-                _modo_extra += " · orden: " + ("FIFO (primero en entrar)" if _criterio_orden == 'fifo' else "justo a tiempo")
             if _criterio_par == 'fijas':
                 _modo_extra += " · parejas: fijas por entrada"
+            # v25: el orden de embarque SIEMPRE en el informe (antes solo
+            # salía si no era libre): libre / FIFO (primero en entrar) / justo a tiempo
+            _modo_extra += " · orden: " + ("FIFO (primero en entrar)" if _criterio_orden == 'fifo' else ("justo a tiempo" if _criterio_orden == 'justo' else "libre"))
             print(f"  Modo: {MODO}{_modo_extra}"); print("─"*72)
 
             # ─────────────────────────────────────────────────────────────
