@@ -772,6 +772,7 @@ function updateQuadrantReviewVisuals() {
 }
 
 function markQuadrantReviewed(type) {
+  if (subidaEnCurso()) { avisoEsperaSubida(); return; } // v26: nada de validar mientras carga
   ensureExtractedDataShape();
   if (quadrantReviewState[type]) {
     quadrantReviewState[type] = false;
@@ -2245,6 +2246,28 @@ function switchView(view) {
 // Cancelar aborta la subida y limpia el cuadrante al instante.
 let subidasActivas = { agents: [], flights: [] };
 
+// v26: ¿hay alguna subida/análisis en curso? (pop-ups «Analizando…» visibles)
+function subidaEnCurso() {
+  return (subidasActivas.agents || []).length > 0 || (subidasActivas.flights || []).length > 0;
+}
+
+// v26: aviso flotante arriba — los cuadrantes quedan bloqueados mientras
+// el modelo de Visión termina de extraer los datos.
+function avisoEsperaSubida() {
+  document.getElementById('avisoEsperaSubida')?.remove();
+  const t = document.createElement('div');
+  t.id = 'avisoEsperaSubida';
+  t.textContent = '⏳ Espera a que terminen de cargarse los datos.';
+  Object.assign(t.style, {
+    position: 'fixed', top: '14px', left: '50%', transform: 'translateX(-50%)',
+    zIndex: '4000', background: '#f59e0b', color: '#121212',
+    font: "700 13px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+    padding: '10px 18px', borderRadius: '8px', boxShadow: '0 4px 14px rgba(0,0,0,0.4)'
+  });
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2600);
+}
+
 function procPopRefs(tipo) {
   const suf = tipo === 'agents' ? 'Agents' : 'Flights';
   return {
@@ -3517,6 +3540,7 @@ function buildEditableQuadrantTitle(type, icon, label, dateValue) {
 }
 
 function openQuadrantDatePicker(type, event) {
+  if (subidaEnCurso()) { avisoEsperaSubida(); return; } // v26: nada de cambiar la fecha mientras carga
   ensureExtractedDataShape();
   // Un input nuevo en cada clic evita que el navegador reutilice la posición anterior.
   document.getElementById('quadrantDatePicker')?.remove();
