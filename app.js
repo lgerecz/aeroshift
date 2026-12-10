@@ -2706,20 +2706,31 @@ async function validateUploadedData() {
     // v15: aviso de orden sobre la parrilla COMPLETA ya ordenada por fila
     // (el salto 23:15 → 06:00 de hojas invertidas se arregla al ordenar;
     // este aviso informa de los saltos reales que quedan tras ordenar).
+    // v24: AHORA BLOQUEA — no se genera nada hasta corregir el orden
+    // (lápiz en la fila, o borrar la parrilla de vuelos y volver a subir).
+    // NO se reordena automáticamente: una inversión casi siempre significa
+    // que ese STD pertenece a otro vuelo (lectura cruzada) y ordenar la
+    // escondería — el motor ordena la parrilla por STD, pero nunca cambia
+    // a qué vuelo pertenece cada STD.
     const saltosOrden = detectarSaltosOrden(extractedData.flights);
     if (saltosOrden.length > 0) {
-      const previewOrden = saltosOrden.slice(0, 8).map(iss =>
-        `- Vuelo ${iss.indice + 1} · ${iss.destino} ${iss.numero_vuelo}: STD ${iss.std} anterior a ${iss.std_anterior} del vuelo ${iss.vuelo_anterior || 'anterior'}`
+      // v24: formato final de la usuaria — cada incidencia saca la fila
+      // culpable y la fila anterior, cada una con su STD.
+      const incidencias = saltosOrden.slice(0, 4).map(iss =>
+        `- Fila ${iss.indice + 1} · ${iss.destino} ${iss.numero_vuelo} → STD ${iss.std}\n` +
+        `- Fila ${iss.indice_anterior + 1} · ${iss.destino_anterior} ${iss.vuelo_anterior || 'vuelo anterior'} → STD ${iss.std_anterior}`
       ).join('\n');
-      const extraOrden = saltosOrden.length > 8
-        ? `\n- Y ${saltosOrden.length - 8} fila(s) más.`
+      const extraOrden = saltosOrden.length > 4
+        ? `\n- Y ${saltosOrden.length - 4} incidencia(s) más.`
         : '';
       alert(
-        'Aviso: orden de la parrilla de vuelos.\n\n' +
-        'Hay vuelos con STD anterior al vuelo anterior de la parrilla. La parrilla se ordena de primero a último del día, así que el STD nunca puede bajar.\n\n' +
-        previewOrden + extraOrden +
-        '\n\nLa generación continúa, pero conviene revisar o corregir estas filas.'
+        'Generación cancelada: el orden de los vuelos es incorrecto.\n\n' +
+        'El STD de un vuelo no puede ser inferior al STD del vuelo anterior.\n\n' +
+        (saltosOrden.length === 1 ? 'Incidencia detectada:' : 'Incidencias detectadas:') + '\n\n' +
+        incidencias + extraOrden +
+        '\n\nSolución: corrige los horarios con ✏️ o vuelve a cargar la parrilla con 🗑️. Después, pulsa ✓ para validarla de nuevo.'
       );
+      return;
     }
   }
 
@@ -3249,10 +3260,12 @@ function detectarSaltosOrden(vuelos) {
         numero_vuelo: flight.number || '',
         std: flight.time,
         std_anterior: prev.time,
-        vuelo_anterior: prev.number || ''
+        vuelo_anterior: prev.number || '',
+        destino_anterior: prev.destino || '',
+        indice_anterior: prev.indice
       });
     }
-    prev = { minutes, time: flight.time, number: flight.number };
+    prev = { minutes, time: flight.time, number: flight.number, indice: index, destino: flight.destination || '' };
   });
   return issues;
 }
